@@ -122,6 +122,7 @@ struct Composition::SelfTest : ui::SelfTestView {
     Millis row_pause_max = -1;
     int held_code = 0;
     Millis moved_at = 0;              // when the key script last moved the highlight
+    bool rest_on_set = false;         // the first folder had no present tune: the round rests on the set's
     Millis script_now = 0;            // the time of the step the key script is at
     // indexing
     Millis indexing_began = 0;
@@ -206,6 +207,7 @@ struct Composition::SelfTest : ui::SelfTestView {
     // SPEC-240: the detail line, from when the highlight comes to rest on a tune until it shows.
     void then_rest_on(const std::string& name);
     void then_rest_on_tunes();
+    void then_rest_on_set();
     void then_type(const std::string& text);
 
     // SPEC-240: a search has been answered when its results, or "No results", are shown.

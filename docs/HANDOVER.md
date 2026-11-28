@@ -5,34 +5,27 @@ The working state of the project, so that any session can carry on from here. Ho
 
 ## Task
 
-go ahead with your recommendations
+count VmHWM, approve the SPEC-022 change
 
-(The recommendations, on the results of the device sitting of 28 November 2026: confirm SPEC-072, SPEC-004
-and REQ-050; look into memory and the detail line on the host and fix what can be fixed; fix the audio
-measurement; then send a package for a short second sitting.)
+(The owner's answers of 28 November 2026 to FIND-033 and FIND-037: the memory budget counts the high-water
+mark, as measured; the state save may leave the quick worker, a change to SPEC-022.)
 
 ## Plan
 
-1. Fix the audio measurement: `audio_rate` and `audio_format` from what miniaudio opened. Check: builds with
-   WERROR. **Done** (`4c69ee6`).
-2. Findings for the results file (SPEC-243): confirmations and the ‡ removed (FIND-032), the audio fix
-   (FIND-034), the two not measured (FIND-035), the step-5 contradiction (FIND-036). Check: `check_repo.py`
-   finds only the two findings still to write. **Done** (`292ce38`).
-3. `device-run.sh --only` for the second sitting (FIND-038), with tests. Check: `test_device_script.py`
-   12 passed. **Done** (`e488102`).
-4. The set-up's time dropped on a set-up from empty (FIND-039), found from the owner's screenshots: fix,
-   simulator test `test_setup_time`; step 5 now says Tab, then 5 (FIND-036). Check: simulator level passes,
-   and the test fails without the fix. **Done** (`b3cb91d`, `d6bd215`; the first fix failed the test, the
-   second passes; simulator level 494 passed, 0 not in order).
-5. Memory peak (FIND-033) and detail line (FIND-037): read the two agents' files, merge any fix, write the
-   findings. Check: `check_repo.py` OK. **Done**: memory merged (`60afdd0`, host peak 86.4 to 71.2 MB),
-   detail line merged (`43ae6da`, absent tunes' line without the worker); FIND-033 and FIND-037 written, open.
-6. `tools/test unit`, then `tools/test simulator`, both with WERROR. Check: "0 not in order". **Done** at
-   `4c9ed50` (see Verification).
-7. Open the PR; merge on the owner's word only. **Opened**: mselin/sidplayzero#14, waiting for the owner.
-8. Build the package and send it with the second sitting's instructions; ask again which rows the HVSC
-   screen showed at step 5. **Sent** (built at `824ac8c` with the test maintainer
-   `SidPlayZero test build <build@sidplayzero.test>`); waiting for the owner's results file.
+1. Write the decisions into FIND-033 and FIND-037, and SPEC-022's new thread into `docs/spec.md`. Check:
+   `check_repo.py` OK. **Done** (`8cf6774`).
+2. Memory (agent, worktree `wt-mem2`): cuts that change no behaviour, a smaller `IndexRecord` and updating in
+   place in `reconcile`. Check: index unit tests pass; host peak measured as in `handover-memory.md`. **Done**: merged (`db6b7c5`);
+   host peak 70.8 to 48.2 MB, about 43 MB estimated on the device; unit 0 not in order, fuzz passes.
+3. Save worker (agent, worktree `wt-save`): saving state and settings on a thread of its own; a simulator
+   test that holds the save and wants a present tune's line within 200 ms; the key script rests on present
+   tunes (SPEC-240). Check: the test fails without the change and passes with it. **Done**: merged (`b1eaccb`); host
+   `detail_ms_max` with slowed fsync 211 to 171 ms on present tunes; TSan integration level clean.
+4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order". **Done** (see Verification).
+5. Open the PR; merge on the owner's word. Then a package for the second sitting.
+
+Decided by the owner: SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms (written in
+SPEC-240 and FIND-037).
 
 ## Established
 
@@ -91,20 +84,16 @@ Rules for working here:
 
 ## Changes
 
-- sidplayzero, PRs #12 and #13 merged (`2fb03d7` on main).
-- sidplayzero, branch `device-sitting-2` (worktree `wt-main`): steps 1 to 5 of the plan: audio measurement, findings
-  FIND-032 to FIND-039, `--only`, the set-up time, the memory cut (`60afdd0`) and the detail line (`43ae6da`).
+- sidplayzero, PRs #12, #13 and #14 merged (`78cc287` on main).
+- sidplayzero, branch `find-033-037` (worktree `wt-main`): this task.
 
 ## Verification
 
-- Build with WERROR of `device-sitting-2` at `4c69ee6`: OK.
-- `python3 -m pytest tests/framework/integration/test_device_script.py`: 12 passed.
-- The audio fix has no host test (the platform sink has none); it is checked at the second sitting.
-- `tools/test unit` with WERROR at `4c9ed50` (merged tree): 2168 tests, 1910 passed, 0 not in order.
-- `tools/test simulator` with WERROR at `4c9ed50`: 590 tests, 495 passed, 95 skipped, 0 not in order.
-- One earlier simulator run at `4c9ed50` had `hvsc_notice_play.script:10` (`expect title = /MUSICIANS`)
-  not in order; run alone ten times it passed every time, and the rerun of the level passed: load-dependent,
-  not caused by the merges. Not yet explained.
+- `tools/test unit` with WERROR on the merged tree: 2174 tests, 1915 passed, 0 not in order.
+- `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
+- On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
+- On `mem2` alone (agent): `tools/test fuzz` 13 passed, `index_fuzz` included.
+- Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
 
@@ -122,16 +111,9 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Wait for the owner: the word to merge mselin/sidplayzero#14, the results file of the second sitting, and the
-answers to FIND-033 and FIND-037. Then write the findings for the results (SPEC-243).
-
-Candidate tasks after that:
-- The second sitting: `./device-run.sh --only 4,5,8 PACKAGE.deb` with the collection moved aside; then
-  close the remaining ‡ rows and set Phase 5's row to "Gate passed".
-- A release (version, changelog, a tag), and publishing to the store, done by hand only when the owner asks.
-- FIND-007, when the owner's USBSID-Pico arrives.
+The PR of `find-033-037`: wait for green and the owner's word; then a package for the second sitting.
 
 ## Subagent files
 
-- scratchpad `handover-memory.md`: the memory peak, worktree `wt-memory`; done, merged (`60afdd0`), FIND-033 written.
-- scratchpad `handover-detail.md`: the detail line, worktree `wt-detail`; done, merged (`43ae6da`), FIND-037 written.
+- scratchpad `handover-mem2.md`: memory cuts, worktree `wt-mem2`, branch `mem2`; done, merged (`db6b7c5`).
+- scratchpad `handover-save.md`: the save worker, worktree `wt-save`, branch `save-worker`; done, merged (`b1eaccb`).

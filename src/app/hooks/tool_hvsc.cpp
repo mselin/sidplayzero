@@ -469,8 +469,8 @@ int update(const std::vector<std::string>& args) {
     }
 
     app::Worker long_worker{"spz-long"};
-    app::Worker quick{"spz-quick"};
-    StateFile state(&files, &clock, &quick, a.value("--state"));
+    app::Worker saves{"spz-save"};
+    StateFile state(&files, &clock, &saves, a.value("--state"));
     state.load();
 
     CompleteDownloadParts dparts;
@@ -520,7 +520,7 @@ int update(const std::vector<std::string>& args) {
     long_worker.stop();
     ui.run_all();
     state.save_now();
-    quick.stop();
+    saves.stop();
     const int how = ended ? listener.ended.load() : 3;
     say("result", how == 1 ? "ready" : how == 2 ? "done" : "failed");
     say("complete_release", std::to_string(state.state().hvsc_complete_release));

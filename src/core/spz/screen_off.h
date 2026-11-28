@@ -16,8 +16,9 @@ namespace spz {
 class ScreenOff {
 public:
     // `clock` counts the seconds; `quick` is the quick worker (SPEC-022), which does everything that
-    // touches the backlight or the state file; `state` holds backlight_saved.
-    ScreenOff(Clock* clock, Executor* quick, Backlight* backlight, StateFile* state);
+    // touches the backlight; `state` holds backlight_saved; `saves` is the save worker, which writes the
+    // state file before the backlight goes off. Without `saves`, the quick worker writes it too.
+    ScreenOff(Clock* clock, Executor* quick, Backlight* backlight, StateFile* state, Executor* saves = nullptr);
     // Forgets its timer. It does not touch the backlight: the exit calls at_exit() first.
     ~ScreenOff();
     ScreenOff(const ScreenOff&) = delete;
@@ -55,6 +56,7 @@ private:
 
     Clock* clock_;
     Executor* quick_;
+    Executor* saves_;
     Backlight* backlight_;
     StateFile* state_;
     // All of these are the UI thread's.

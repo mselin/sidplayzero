@@ -222,7 +222,7 @@ implementation in `platform` and a fake for the tests.
   went through the interface.
 - Level: host-unit
 
-**SPEC-022 Threads.** The app's own code runs on six threads, and each kind of work has one home. Libraries
+**SPEC-022 Threads.** The app's own code runs on seven threads, and each kind of work has one home. Libraries
 may start threads of their own; none of the app's code runs on them except the audio callback.
 
 | Thread | Does | Must never |
@@ -230,7 +230,8 @@ may start threads of their own; none of the app's code runs on them except the a
 | UI | Runs LVGL, handles keys, owns the player's state machine and all screen objects | Call anything that can take more than 50 ms‡: no file, network, engine or child-process call |
 | Render | Runs the engine and fills the ring buffer (SPEC-070) | Touch LVGL or files |
 | Audio | miniaudio's callback: copies from the ring buffer to the device | Lock, allocate or wait |
-| Quick worker | Folder listing, reading a tune, reading headers for the detail line, saving state and settings, volume, backlight | Run a job that can take more than 2 s‡ |
+| Quick worker | Folder listing, reading a tune, reading headers for the detail line, volume, backlight | Run a job that can take more than 2 s‡ |
+| Save worker | Saving state and settings (SPEC-131, SPEC-132), so that a save never delays the detail line (FIND-037) | Do anything else |
 | Fetch worker | Downloads single tunes: the tune to be played, the one fetched ahead, and a playlist's (SPEC-141, SPEC-174) | Do anything else |
 | Long worker | Setting HVSC up, the complete download and unpacking, building the index and the listing, the speed measurement | Touch LVGL |
 
@@ -245,7 +246,8 @@ buffer and atomic counters.
   300 ms‡ and a volume key reaches the fake `SystemVolume` within 100 ms‡ of the fake clock; with the index
   build held by a slow `Files` fake, Enter on an absent tune makes its request at once, and so it does, part
   `releases`, while a release update's download is stalled; with a `Files` fake that takes 2 s to list a
-  folder, Tab, Down and ESC are still answered within 100 ms‡ (FIND-020); the integration level's
+  folder, Tab, Down and ESC are still answered within 100 ms‡ (FIND-020); with a `Files` fake that holds the state save for 2 s, a present tune's detail line
+  still shows within 200 ms‡ of the last key, SPEC-046's rest included (FIND-037); the integration level's
   ThreadSanitizer run of the simulator tests gives no report; a test build makes the audio callback abort
   if it allocates or takes a lock, and the integration tests run without that abort.
 - Level: simulator, host-integration
@@ -2285,7 +2287,7 @@ each. A budget marked ‡ is a proposal until the device run has measured it (SP
 | Rows per second with an arrow held | 20 or more | REQ-003 | `rows_per_second_min` | The key script holds Down for 10 s in the first of those folders |
 | Longest pause while it is held | 100 ms | REQ-003 | `row_pause_ms_max` | The same hold |
 | Memory in use | 64 MB‡ | REQ-003 | `peak_memory_kb` | The process's peak resident size at the end of the benchmark |
-| Detail line after the highlight rests | 200 ms‡ | REQ-004 | `detail_ms_max` | The key script, on present tunes |
+| Detail line after the highlight rests | 200 ms‡, from the last key, SPEC-046's rest of 150 ms included (FIND-037) | REQ-004 | `detail_ms_max` | The key script, on present tunes |
 | Key to first samples, tune present | 500 ms | REQ-020 | `key_to_sound_ms_max` | Each benchmark tune's start; time spent fetching is not counted |
 | Underruns in 30 minutes of the benchmark set | 0 | REQ-050 | `underrun_frames` | SPEC-070's counter |
 | Processor use while playing | 60 % of one core | REQ-050 | `cpu_percent` | The process's processor time, all threads, over the benchmark's wall time |
@@ -2460,7 +2462,7 @@ are set up from the `--fakes` folder:
 |---|---|
 | `home/` | Copied into the home folder before the start: a collection, settings, playlists |
 | `http.tsv` | The fake `HttpClient`: lines of URL, status, the file with the body, and options (`stall`, `cut=BYTES`, `etag=TEXT`, `error=connect`, `error=timeout`, `error=tls`). A URL not listed answers 404. Without this file, any request fails the run |
-| `fakes.ini` | Starting values: `memory.available_mib`, `memory.swap_free_mib`, `files.free_mib`, `files.list_delay_ms`, `files.root_writable`, `volume.level`, `volume.works`, `backlight.level`, `backlight.writable`, `unpacker.available`, `unpacker.tree`, `engine.speed` |
+| `fakes.ini` | Starting values: `memory.available_mib`, `memory.swap_free_mib`, `files.free_mib`, `files.list_delay_ms`, `files.sync_delay_ms`, `files.root_writable`, `volume.level`, `volume.works`, `backlight.level`, `backlight.writable`, `unpacker.available`, `unpacker.tree`, `engine.speed` |
 
 A script is lines of these commands; a line starting with `#` is a comment:
 

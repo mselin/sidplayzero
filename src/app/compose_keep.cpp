@@ -57,7 +57,7 @@ void Composition::make_keep() {
 
     // SPEC-207: the brightness a killed run left off is put back now.
     if (seams_.backlight) {
-        screen_off_.reset(new ScreenOff(seams_.clock, app()->saves(), seams_.backlight, state_.get()));
+        screen_off_.reset(new ScreenOff(seams_.clock, app()->quick_kept(), seams_.backlight, state_.get(), app()->saves()));
         screen_off_->at_start();
         if (part_built("screen-off") && screen_off_->available()) {
             screen_off_->set_after_s(settings_->settings().screen_off_after_s);

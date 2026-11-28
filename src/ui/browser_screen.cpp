@@ -184,7 +184,7 @@ void BrowserScreen::ask_detail(const std::string& key) {
     if (entry.is_folder) return;
     if (!entry.present && entry.listed) {
         // An absent tune's line came with the folder's entries, so it is shown now: it does not wait on the
-        // quick worker behind whatever that is doing, such as saving the state (SPEC-046, SPEC-022).
+        // quick worker behind whatever that is doing, such as listing a folder (SPEC-046, SPEC-022).
         EntryDetail detail;
         detail.subtunes = entry.subtunes;
         detail.length_ms = entry.first_length_ms;
@@ -197,7 +197,8 @@ void BrowserScreen::ask_detail(const std::string& key) {
     const Millis default_ms = settings ? static_cast<Millis>(settings->settings().default_length_s) * 1000 : 0;
     Shell* frame = shell();
     const Lifetime::Token alive = lifetime_.token();
-    // The quick worker reads the file: the header, and the MD5 for the length (SPEC-046).
+    // The quick worker reads the file: the header, and the MD5 for the length (SPEC-046). Saves of the state
+    // and the settings are the save worker's, so the line does not wait behind one (SPEC-022, FIND-037).
     frame->quick()->post([frame, alive, tree, folder, entry, default_ms, key, this] {
         const std::string text = detail_text(tree->detail(folder, entry, default_ms));
         frame->ui()->post([frame, alive, key, text, this] {

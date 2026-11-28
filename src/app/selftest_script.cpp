@@ -190,11 +190,19 @@ void Composition::SelfTest::then_rest_on(const std::string& name) {
 
 void Composition::SelfTest::then_rest_on_tunes() {
     then([this](Millis) {
-        // Three tunes of the folder, present ones first (SPEC-260); in the order they are shown.
+        // Three tunes of the folder, present ones (SPEC-240: "on present tunes"), in the order they are shown.
+        // With none present here, the round rests on the set's tunes instead, which are present, once it is
+        // back at the root (then_rest_on_set()); only with none there either does it rest on absent tunes
+        // here, as it has nothing else to rest on.
         const BrowserModel* model = browser();
         std::vector<std::string> chosen;
+        rest_on_set = false;
         if (model) {
             for (int pass = 0; pass < 2; ++pass) {
+                if (pass == 1 && chosen.empty() && !set.empty()) {
+                    rest_on_set = true;
+                    break;
+                }
                 for (int i = 0; i < model->count() && chosen.size() < 3; ++i) {
                     const FolderEntry& row = model->row(i);
                     if (row.is_folder || row.present != (pass == 0)) continue;
@@ -206,6 +214,32 @@ void Composition::SelfTest::then_rest_on_tunes() {
         std::deque<Action> rest;
         rest.swap(script);
         for (const std::string& name : chosen) then_rest_on(name);
+        for (Action& action : rest) script.push_back(std::move(action));
+        return Outcome{true, 0};
+    });
+}
+
+void Composition::SelfTest::then_rest_on_set() {
+    then([this](Millis) {
+        if (!rest_on_set) return Outcome{true, 0};
+        rest_on_set = false;
+        // From the root: each of the set's first three tunes, its folder opened (not timed: SPEC-240's
+        // folders are the two of the round), the highlight rested on it, and back to the root.
+        std::deque<Action> rest;
+        rest.swap(script);
+        for (std::size_t n = 0; n < set.size() && n < 3; ++n) {
+            const std::string& path = set[n].path;
+            const std::size_t slash = path.rfind('/');
+            if (slash == std::string::npos || slash == 0) continue;
+            std::string folder = path.substr(0, slash);
+            then_open(folder, false);
+            then_rest_on(path.substr(slash + 1));
+            while (folder != "/") {
+                const std::size_t up = folder.rfind('/');
+                folder = up == 0 ? "/" : folder.substr(0, up);
+                then_parent(folder);
+            }
+        }
         for (Action& action : rest) script.push_back(std::move(action));
         return Outcome{true, 0};
     });
@@ -283,7 +317,7 @@ void Composition::SelfTest::plan_round() {
         if (model->note() != ListNote::Reading) press(Key::Left);
         return Outcome{false, kKeyGapMs};
     });
-    // The first folder: open it, hold Down in it, rest on three tunes, and leave it.
+    // The first folder: open it, hold Down in it, rest on three of its present tunes, and leave it.
     then_open(kFirstFolder, true);
     if (hold) then_hold();
     then_rest_on_tunes();
@@ -291,6 +325,7 @@ void Composition::SelfTest::plan_round() {
     then_parent("/MUSICIANS");
     // The second, from the root.
     then_parent("/");
+    then_rest_on_set();     // only if the first folder had no present tune
     then_open(kSecondFolder, true);
     then_parent("/MUSICIANS");
     then_parent("/");

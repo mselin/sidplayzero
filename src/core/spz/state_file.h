@@ -67,11 +67,11 @@ struct StateRead {
 StateRead read_state(const Bytes& file);
 
 // The state in force, and its file. Its setters are called on the UI thread; the file is written on the
-// quick worker. It may be used from both at once.
+// save worker. It may be used from both at once.
 class StateFile {
 public:
-    // `clock` times the two seconds; `quick` is the quick worker (SPEC-022); `path` is spz::state_path().
-    StateFile(Files* files, Clock* clock, Executor* quick, std::string path);
+    // `clock` times the two seconds; `saves` is the save worker (SPEC-022); `path` is spz::state_path().
+    StateFile(Files* files, Clock* clock, Executor* saves, std::string path);
     // Forgets its timer. What is unsaved stays unsaved: the exit calls save_now() first.
     ~StateFile();
     StateFile(const StateFile&) = delete;
@@ -87,7 +87,7 @@ public:
 
     // Each changes what is remembered, at once. A call that changes nothing counts for nothing. The first
     // change not yet saved starts the two seconds; when they are over, what is remembered then is handed to
-    // the quick worker and written.
+    // the save worker and written.
     void set_browser(const std::string& folder, const std::string& entry);
     void set_current(const std::string& path, int subtune);                       // "" and 0 for no entry
     void set_queue(const std::string& kind, const std::string& source, int place);
@@ -105,14 +105,14 @@ public:
     FileStatus last_save() const;
 
 private:
-    struct Saved;   // the writes of the file, which the quick worker and the caller of save_now() share
+    struct Saved;   // the writes of the file, which the save worker and the caller of save_now() share
     void changed();          // with mutex_ held
     void timer_fired();
     std::string file_text() const;   // with mutex_ held
 
     Files* files_;
     Clock* clock_;
-    Executor* quick_;
+    Executor* saves_;
     std::string path_;
     State state_;
 

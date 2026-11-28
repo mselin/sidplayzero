@@ -149,6 +149,37 @@ class SelfTest(unittest.TestCase):
         self.assertEqual(values["index_tunes_per_second"], "not measured")   # fewer than 1,000 tunes are present
         self.assertEqual(len([key for key in keys if key == "start_ms"]), 1)
 
+    def test_detail_on_present_tunes(self):
+        """SPEC-240 SPEC-260 with no tune of the first folder present, the key script rests the highlight on the set's tunes, which are, and times their detail lines"""
+        header = ["# SPEC-240 the key script's detail lines, with /MUSICIANS/B/Bayliss_Richard absent",
+                  "# fakes: fakes/selftest_benchmark",
+                  "# fixture: collections/bench/C64Music/DOCUMENTS C64Music/DOCUMENTS",
+                  "# fixture: collections/bench/C64Music/DEMOS C64Music/DEMOS",
+                  "# fixture: collections/bench/C64Music/MUSICIANS/G C64Music/MUSICIANS/G",
+                  "# fixture: collections/bench/C64Music/MUSICIANS/H C64Music/MUSICIANS/H",
+                  "# fixture: collections/bench/C64Music/MUSICIANS/J C64Music/MUSICIANS/J",
+                  "# fixture: collections/bench/C64Music/MUSICIANS/S C64Music/MUSICIANS/S",
+                  "# args: --backend fake --seed 1"]
+        lines = []
+        for step in range(1, 401):                       # 40 s: the 30 s asked for, and time to build the index
+            lines += ["advance 100", f"dump at_{step * 100:05d}"]
+        lines += ["settle", "quit"]
+        out, results = self.run_lines(header, lines)
+        dumps = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(out.glob("at_*.json"))]
+        browsing = [d for d in dumps if d["screen"] == "browser"]
+        titles = {d["title"] for d in browsing}
+        self.assertIn("/MUSICIANS/B/Bayliss_Richard", titles, "the key script did not open the first folder")
+        if "detail" not in parts_built():
+            return
+        shown = {(d["title"], d.get("detail") or "") for d in browsing}
+        for folder, title in (("/MUSICIANS/H/Hubbard_Rob", "Commando Bench"), ("/MUSICIANS/G/Galway_Martin", "Arkanoid Test")):
+            self.assertTrue(any(at == folder and title in detail for at, detail in shown),
+                            f"the key script did not rest on the set's tune in {folder}")
+        self.assertIsNotNone(results, "selftest.results was not written")
+        values = dict(lines_of(results))
+        self.assertIn("detail_ms_max", values)
+        self.assertRegex(values["detail_ms_max"], r"^\d+$")
+
     def test_setup_time(self):
         """SPEC-240 SPEC-260 HVSC set up from the empty screen while a self-test request is there writes hvsc_setup_s, from Enter on the notice to the notice that it is ready (FIND-039)"""
         header = ["# SPEC-240 the time of setting HVSC up, written to the results",

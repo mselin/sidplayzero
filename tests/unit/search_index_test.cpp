@@ -74,6 +74,25 @@ spz::IndexRecord record_of(const spz::Index& index, const std::string& path) {
     return record;
 }
 
+// Whether two lists of records are the same, field by field; the first that differs is named.
+bool same_records(const std::vector<spz::IndexRecord>& a, const std::vector<spz::IndexRecord>& b) {
+    if (a.size() != b.size()) {
+        INFO("counts " << a.size() << " and " << b.size());
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const spz::IndexRecord& x = a[i];
+        const spz::IndexRecord& y = b[i];
+        if (x.path != y.path || x.present != y.present || x.size != y.size || x.modified_s != y.modified_s ||
+            x.title != y.title || x.author != y.author || x.released != y.released || x.model != y.model ||
+            x.clock != y.clock || x.year != y.year || x.md5 != y.md5 || x.search_text != y.search_text) {
+            MESSAGE("the records differ at " << i << ": " << x.path << " and " << y.path);
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 TEST_CASE("SPEC-160 an index built from the fixture collection and read back has one record per tune, with the fields of its file's header, and a tune of the user's own has its MD5") {
@@ -409,4 +428,46 @@ TEST_CASE("SPEC-161 a build handles 200 files at a time, and pauses 100 ms betwe
         CHECK(t.clock.slept_ms == 200);
         CHECK(asked >= 2);                                            // after each batch that another follows
     }
+}
+
+TEST_CASE("SPEC-161 a start that adds, changes and removes tunes in many places at once leaves the same records as an index built from nothing") {
+    SearchRoot t;
+    const spz::Listing* listing = t.open_listing();
+    {
+        spz::Index index(&t.files, &t.clock, listing, t.root, t.index_file());
+        REQUIRE(index.build(spz::IndexReason::Start).complete);
+        REQUIRE(index.count() == 14);
+    }
+
+    t.put("tunes/clock_pal.sid", "/ABC/First.sid");                   // a folder before every other
+    t.put("tunes/cp1252_1.sid", "/GAMES/A-F/Between.sid");            // among HVSC's tunes
+    t.put("tunes/model_6581.sid", "/zzz/Last.sid");                   // a folder after every other
+    t.put("tunes/three_sid.sid", "/In_The_Root.sid");                 // a tune of the root itself, after its folders
+    t.remove("/My Rips/No Year.sid");                                 // of the user's own: its record goes
+    t.remove(std::string(kRob) + "Commando.sid");                     // HVSC lists it: absent again
+    t.put("tunes/browse_year_1985.sid", kOwnTune);                    // changed
+    move_time_on(t.at(kOwnTune), 5);
+
+    const std::size_t from = t.files.log.size();
+    spz::Index again(&t.files, &t.clock, listing, t.root, t.index_file());
+    const spz::IndexRun run = again.build(spz::IndexReason::Start);
+    REQUIRE(run.complete);
+    CHECK_FALSE(run.rebuilt);
+    CHECK(run.tunes_read == 5);                                       // the four new ones and the changed one
+    CHECK(operations(t.files, "read", ".sid", from) == 5);
+    CHECK(again.count() == 17);
+    CHECK_FALSE(record_of(again, std::string(kRob) + "Commando.sid").present);
+    CHECK(record_of(again, kOwnTune).title == "Year Test");
+    spz::IndexRecord gone;
+    CHECK_FALSE(again.find("/My Rips/No Year.sid", &gone));
+
+    const std::string other = t.temp.file("other");
+    std::filesystem::create_directories(other);
+    spz::Index fresh(&t.files, &t.clock, listing, t.root, other + "/index.bin");
+    REQUIRE(fresh.build(spz::IndexReason::Start).complete);
+    CHECK(same_records(again.records(0, again.count()), fresh.records(0, fresh.count())));
+
+    spz::Index read_back(&t.files, &t.clock, listing, t.root, t.index_file());
+    REQUIRE(read_back.load());
+    CHECK(same_records(read_back.records(0, read_back.count()), fresh.records(0, fresh.count())));
 }

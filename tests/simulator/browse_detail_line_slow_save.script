@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPEC-022 with a Files fake that holds the state save for 2 s, a present tune's detail line still shows within 200 ms of the last key, the rest included
+# parts: detail
+# fixture: collections/85/C64Music/DOCUMENTS C64Music/DOCUMENTS
+# fixture: collections/85/C64Music/MUSICIANS/T C64Music/MUSICIANS/T
+
+# The tunes of /MUSICIANS/T/Tester_Tom are on the device. The highlight rests on the first, and the state
+# file is written with nothing held (SPEC-131).
+key End
+key Enter
+key Down
+key Enter
+key Enter
+expect title = /MUSICIANS/T/Tester_Tom
+expect rows[0].text = Changed.sid
+expect rows[0].highlighted = true
+advance 3000
+expect detail contains "Changed Between Releases"
+
+# From now on every flush to the card takes 1 s of the fake clock, so a save of the state, which flushes
+# the new file and then its folder (SPEC-132), is held for 2 s. Moving the highlight changes the state;
+# the save begins 2 s later (SPEC-131).
+fake files.sync_delay_ms 1000
+key Down
+expect rows[1].text = Needs_BASIC.sid
+expect rows[1].highlighted = true
+advance 200
+expect detail contains "Needs BASIC"
+advance 1900
+
+# The save has begun and is held. The highlight rests on the next present tune: its line is read from the
+# file (SPEC-046), and is due 200 ms after the highlight came to rest, whatever the save is doing (FIND-037).
+key Down
+expect rows[2].text = New_Chip.sid
+expect rows[2].highlighted = true
+advance 100
+expect detail matches ^(?![\s\S]*New Chip)
+advance 100
+expect detail contains "New Chip"
+expect detail contains "Test Author"
+expect detail contains 0:02
+
+# The flushes are quick again; the saves that were held end, and the app leaves as usual.
+fake files.sync_delay_ms 0
+advance 5000
+expect-requests 0

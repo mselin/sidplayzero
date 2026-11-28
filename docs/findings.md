@@ -33,9 +33,21 @@ brief the project started from, so the findings below are raised against that br
   estimated, not built: dropping the old records before step one (about 7 MB; searches would find nothing
   while it runs, a change of behaviour), updating in place in `reconcile` (about 12 MB at a start), and a
   smaller `IndexRecord` (about 7.5 MB always, 15 MB at a peak).
-- Status: open. For the owner: whether the budget should count the high-water mark, which includes the
-  clean file pages, or anonymous memory only (`RssAnon`); and whether to take the further cuts. The second
-  sitting measures the peak again with this change
+- Decided by the owner, 28 November 2026: the budget counts the high-water mark, as measured
+  (`peak_memory_kb`), clean file pages included. So the change above is not enough, and the further cuts
+  that change no behaviour are taken: a smaller `IndexRecord`, and updating in place in `reconcile`.
+  Dropping the old records before step one changes what a search finds while a build runs, and is not taken.
+- Built, 28 November 2026: the index holds each record in 56 bytes, not 232, with its six texts in one
+  allocation (`IndexEntry`, `src/core/spz/index.h`); `IndexRecord` stays what the index gives out, and the
+  file's format is unchanged (format 1). Step two changes the records where they are, and moves them only to
+  make room for tunes new to the index (`Index::reconcile`, `src/core/index.cpp`). The same records and the
+  same file as before, covered by the index's unit tests and one new one (a start that adds, changes and
+  removes tunes in many places at once equals an index built from nothing). On the host the benchmark's
+  peak fell from 70.8 to 48.2 MB, the start's from 61.3 to 38.6 MB, and the resident size while playing
+  from 49.9 to 38.6 MB. The same cuts on the device suggest about 43 MB (80.8 MB less the host's 38 MB).
+- The two further cuts estimated after this (an absent tune's search text made on demand, about 2 to 3 MB;
+  the index saved in parts, about 4 MB) are left out, by the owner's decision of 28 November 2026.
+- Status: open until the peak is measured on the device
 
 ### FIND-037 The detail line at the sitting was slower than its budget, and was measured on absent tunes
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)
@@ -54,10 +66,20 @@ brief the project started from, so the findings below are raised against that br
   without the worker (`src/core/listing.cpp`, `src/core/collection.cpp`, `src/ui/browser_screen.cpp`). The
   simulator script `browse_detail_line_busy_worker.script` holds the quick worker on a slow file system and
   wants the line within 200 ms; it failed before the change. With the slowed fsync the host figure is 162 ms.
-- Status: open. For the owner: a present tune's line still reads its file on the quick worker and can wait
-  behind a save, and moving it needs a change to SPEC-022's one worker; the key script should rest on present
-  tunes, as SPEC-240 says; and whether the 200 ms includes the 150 ms rest, which SPEC-240's "after the
-  highlight rests" can be read either way. The second sitting measures the line again with this change
+- Decided by the owner, 28 November 2026: the change to SPEC-022 is approved. Saving state and settings
+  moves to a save worker of its own, so that a save no longer delays a present tune's line (`docs/spec.md`,
+  SPEC-022, with a new oracle). The key script is made to rest on present tunes, as SPEC-240 already says.
+  The owner also decided that the 200 ms runs from the last key and includes the rest of 150 ms, as the
+  self-test already measures it; SPEC-240's row now says so.
+- Built: saving state and settings runs on a save worker, `spz-save`. That covers the 2-s save, settings, the
+  save when the screen goes off, and the save at exit, which the app waits for (`src/app/app.h`,
+  `src/app/composition.cpp`, `src/core/screen_off.cpp`). The key script rests on the set's present tunes
+  when the first folder has none (`src/app/selftest_script.cpp`). The simulator test
+  `browse_detail_line_slow_save.script` holds the save with the new `fakes.ini` key `files.sync_delay_ms`
+  (now in SPEC-253's list), and wants the line within 200 ms of the last key; it fails without the save
+  worker. The oracle in SPEC-022 now counts from the last key, as decided. On the host with each fsync slowed
+  by 250 ms, `detail_ms_max` on present tunes went from 211 to 171 ms, and `search_ms_max` from 289 to 20 ms.
+- Status: open until the line is measured on the device
 
 ### FIND-036 The step-5 answer and the app's own record of the complete download disagree
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)
