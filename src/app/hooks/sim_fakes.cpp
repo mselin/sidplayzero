@@ -148,6 +148,7 @@ FileStatus SimFiles::map(const std::string& path, std::size_t limit, MappedFile*
     return files_->map(path, limit, out);
 }
 FileStatus SimFiles::sync(const std::string& path) {
+    hold_for(sync_delay_ms.load());
     std::lock_guard<std::mutex> lock(mutex_);
     return files_->sync(path);
 }
@@ -164,18 +165,19 @@ FileStatus SimFiles::make_folders(const std::string& path) {
     return files_->make_folders(path);
 }
 FileStatus SimFiles::list(const std::string& folder, std::vector<FileInfo>* out) {
-    const std::int64_t delay = list_delay_ms.load();
-    if (delay > 0) {
-        // SPEC-253: the listing takes this long of the fake clock. Meanwhile the thread counts as settled.
-        const std::thread::id me = std::this_thread::get_id();
-        const std::int64_t until = clock_->now_ms() + delay;
-        SimClock* clock = clock_;
-        holds_->hold(me, [clock, until] { return clock->now_ms() < until; });
-        clock_->wait_until(until, stopping);
-        holds_->release(me);
-    }
+    // SPEC-253: the listing takes this long of the fake clock.
+    hold_for(list_delay_ms.load());
     std::lock_guard<std::mutex> lock(mutex_);
     return files_->list(folder, out);
+}
+void SimFiles::hold_for(std::int64_t delay) {
+    if (delay <= 0) return;
+    const std::thread::id me = std::this_thread::get_id();
+    const std::int64_t until = clock_->now_ms() + delay;
+    SimClock* clock = clock_;
+    holds_->hold(me, [clock, until] { return clock->now_ms() < until; });
+    clock_->wait_until(until, stopping);
+    holds_->release(me);
 }
 FileStatus SimFiles::info(const std::string& path, FileInfo* out) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -292,6 +294,7 @@ bool SimFakes::set(const std::string& name, const std::string& value, std::strin
         else if (name == "memory.swap_free_mib") memory.swap_free = std::stoull(value);
         else if (name == "files.free_mib") files.set_free_bytes(std::stoull(value) * 1024 * 1024);
         else if (name == "files.list_delay_ms") list_delay_ms = std::stoll(value);
+        else if (name == "files.sync_delay_ms") sync_delay_ms = std::stoll(value);
         else if (name == "files.root_writable") root_writable = truth(value);
         else if (name == "volume.level") volume.level = std::stoi(value);
         else if (name == "volume.works") volume.works = truth(value);
