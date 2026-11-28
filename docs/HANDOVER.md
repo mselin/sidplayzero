@@ -22,7 +22,8 @@ mark, as measured; the state save may leave the quick worker, a change to SPEC-0
 4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order".
 5. Open the PR; merge on the owner's word. Then a package for the second sitting.
 
-Still open for the owner: whether SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms.
+Decided by the owner: SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms (written in
+SPEC-240 and FIND-037).
 
 ## Established
 

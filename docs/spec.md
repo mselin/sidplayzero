@@ -2287,7 +2287,7 @@ each. A budget marked ‡ is a proposal until the device run has measured it (SP
 | Rows per second with an arrow held | 20 or more | REQ-003 | `rows_per_second_min` | The key script holds Down for 10 s in the first of those folders |
 | Longest pause while it is held | 100 ms | REQ-003 | `row_pause_ms_max` | The same hold |
 | Memory in use | 64 MB‡ | REQ-003 | `peak_memory_kb` | The process's peak resident size at the end of the benchmark |
-| Detail line after the highlight rests | 200 ms‡ | REQ-004 | `detail_ms_max` | The key script, on present tunes |
+| Detail line after the highlight rests | 200 ms‡, from the last key, SPEC-046's rest of 150 ms included (FIND-037) | REQ-004 | `detail_ms_max` | The key script, on present tunes |
 | Key to first samples, tune present | 500 ms | REQ-020 | `key_to_sound_ms_max` | Each benchmark tune's start; time spent fetching is not counted |
 | Underruns in 30 minutes of the benchmark set | 0 | REQ-050 | `underrun_frames` | SPEC-070's counter |
 | Processor use while playing | 60 % of one core | REQ-050 | `cpu_percent` | The process's processor time, all threads, over the benchmark's wall time |

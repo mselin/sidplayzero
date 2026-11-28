@@ -59,8 +59,9 @@ brief the project started from, so the findings below are raised against that br
 - Decided by the owner, 28 November 2026: the change to SPEC-022 is approved. Saving state and settings
   moves to a save worker of its own, so that a save no longer delays a present tune's line (`docs/spec.md`,
   SPEC-022, with a new oracle). The key script is made to rest on present tunes, as SPEC-240 already says.
-- Status: open. Still for the owner: whether the 200 ms includes the 150 ms rest, which SPEC-240's "after the
-  highlight rests" can be read either way. Until then the self-test measures it as before, rest included
+  The owner also decided that the 200 ms runs from the last key and includes the rest of 150 ms, as the
+  self-test already measures it; SPEC-240's row now says so.
+- Status: open until the save worker is built and the line is measured on the device
 
 ### FIND-036 The step-5 answer and the app's own record of the complete download disagree
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)
