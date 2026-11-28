@@ -23,7 +23,7 @@ unsigned char folded(char c) { return static_cast<unsigned char>(text::ascii_low
 
 // <0, 0 or >0 for a[ab, ae) against b[bb, be) in the order of SPEC-042: ASCII letters as lower case
 // (FIND-018), the shorter of two that start alike first, and a tie broken by plain bytes.
-int compare_names(const std::string& a, std::size_t ab, std::size_t ae, const std::string& b, std::size_t bb,
+int compare_names(std::string_view a, std::size_t ab, std::size_t ae, std::string_view b, std::size_t bb,
                   std::size_t be) {
     const std::size_t an = ae - ab, bn = be - bb, n = std::min(an, bn);
     for (std::size_t i = 0; i < n; ++i) {
@@ -63,16 +63,16 @@ CollectionRoot find_collection_root(const std::string& hvsc_base, const std::str
     return root;
 }
 
-bool name_comes_before(const std::string& a, const std::string& b) {
+bool name_comes_before(std::string_view a, std::string_view b) {
     return compare_names(a, 0, a.size(), b, 0, b.size()) < 0;
 }
 
-bool path_comes_before(const std::string& a, const std::string& b) {
+bool path_comes_before(std::string_view a, std::string_view b) {
     std::size_t i = a.empty() || a[0] != '/' ? 0 : 1;
     std::size_t j = b.empty() || b[0] != '/' ? 0 : 1;
     for (;;) {
         std::size_t ea = a.find('/', i), eb = b.find('/', j);
-        const bool folder_a = ea != std::string::npos, folder_b = eb != std::string::npos;
+        const bool folder_a = ea != std::string_view::npos, folder_b = eb != std::string_view::npos;
         if (!folder_a) ea = a.size();
         if (!folder_b) eb = b.size();
         if (folder_a != folder_b) return folder_a;   // a folder's folders before its tunes

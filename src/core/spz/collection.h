@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "spz/files.h"
@@ -31,13 +32,13 @@ CollectionRoot find_collection_root(const std::string& hvsc_base, const std::str
 // SPEC-042: whether the name `a` comes before the name `b` in a folder: compared without regard to the
 // case of ASCII letters, with ties broken by plain byte order. Folders come before tunes; that is the
 // caller's to see to.
-bool name_comes_before(const std::string& a, const std::string& b);
+bool name_comes_before(std::string_view a, std::string_view b);
 
 // SPEC-042, SPEC-162 (FIND-018): whether the tune at path `a` comes before the tune at path `b` in the order
 // of path: folder by folder, a folder's folders before its tunes, each by name_comes_before. Both are paths
 // under the root such as "/MUSICIANS/H/Hubbard_Rob/Commando.sid". The listing, the index and search
 // results are in this order.
-bool path_comes_before(const std::string& a, const std::string& b);
+bool path_comes_before(std::string_view a, std::string_view b);
 
 // SPEC-041: a name as the screen shows it: the name itself if it is valid UTF-8, else with "?" in place
 // of each byte that is not.
