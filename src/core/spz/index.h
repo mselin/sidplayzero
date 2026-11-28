@@ -8,8 +8,10 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "spz/clock.h"
@@ -43,6 +45,51 @@ struct IndexRecord {
     int year = 0;                           // the first four-digit number in the released line, else 0
     std::string md5;                        // of the file, for a tune HVSC does not list; else ""
     std::string search_text;                // search_text() of the path and, when present, the three lines
+};
+
+// How the index holds a record in memory (FIND-033): the same as an IndexRecord, in a quarter of the room.
+// Its six texts (path, search text, title, author, released line, MD5) are one allocation, one after the
+// other, and its numbers are as small as their values allow. An entry whose path is "" holds no record.
+class IndexEntry {
+public:
+    IndexEntry() = default;
+    explicit IndexEntry(const IndexRecord& record);   // the search text is taken as it is, not made again
+    IndexEntry(IndexEntry&&) noexcept = default;
+    IndexEntry& operator=(IndexEntry&&) noexcept = default;
+
+    IndexRecord record() const;
+
+    std::string_view path() const { return text(0, path_size_); }
+    std::string_view search_text() const { return text(path_size_, search_size_); }
+    std::string_view title() const { return text(path_size_ + search_size_, title_size_); }
+    std::string_view author() const { return text(path_size_ + search_size_ + title_size_, author_size_); }
+    std::string_view released() const {
+        return text(path_size_ + search_size_ + title_size_ + author_size_, released_size_);
+    }
+    std::string_view md5() const {
+        return text(path_size_ + search_size_ + title_size_ + author_size_ + released_size_, md5_size_);
+    }
+    bool present() const { return present_; }
+    std::uint64_t size() const { return size_; }
+    std::int64_t modified_s() const { return modified_s_; }
+    SidModel model() const { return static_cast<SidModel>(model_); }
+    C64Clock clock() const { return static_cast<C64Clock>(clock_); }
+    int year() const { return year_; }
+
+private:
+    std::string_view text(std::size_t at, std::size_t n) const {
+        return n == 0 ? std::string_view() : std::string_view(text_.get() + at, n);
+    }
+
+    std::unique_ptr<char[]> text_;
+    std::uint64_t size_ = 0;
+    std::int64_t modified_s_ = 0;
+    std::uint32_t path_size_ = 0, search_size_ = 0, title_size_ = 0, author_size_ = 0, released_size_ = 0;
+    std::uint8_t md5_size_ = 0;     // 0 or 32
+    std::uint8_t model_ = 0;        // a SidModel
+    std::uint8_t clock_ = 0;        // a C64Clock
+    bool present_ = false;
+    std::uint16_t year_ = 0;        // 0 to 9999
 };
 
 // SPEC-160: the search text of a tune: the path, title, author and released line, in lower case, with
@@ -142,7 +189,7 @@ private:
     std::vector<OnDevice> reconcile(const std::vector<OnDevice>& device,
                                     const std::function<bool(const std::string&)>& in_scope);
     IndexRecord read_record(const OnDevice& tune) const;
-    void put(IndexRecord record, std::size_t* cursor = nullptr);   // cursor: where the last put went, to look there first
+    void put(const IndexRecord& record, std::size_t* cursor = nullptr);   // cursor: where the last put went, to look there first
     std::size_t locate(const std::string& path) const;   // the first record not before `path`; lock held
     bool save();
 
@@ -154,7 +201,7 @@ private:
 
     mutable std::mutex mutex_;              // guards what follows: a search may run while a build does
     IndexHeader header_;
-    std::vector<IndexRecord> records_;      // in order of path (path_comes_before)
+    std::vector<IndexEntry> records_;       // in order of path (path_comes_before)
     std::atomic<bool> complete_{false};      // written under mutex_, read without it: complete() never waits for a search (SPEC-162 holds mutex_ up to 2 s)
     bool loaded_ = false;                   // load() has been tried
     bool have_file_ = false;                // and found an index that fits this build's format

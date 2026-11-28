@@ -4,15 +4,16 @@
 
 #include <algorithm>
 #include <mutex>
+#include <string_view>
 
 namespace spz {
 
 namespace {
 
 // Whether `word` is the beginning of some word of `text`, whose words are separated by single spaces.
-bool begins_a_word(const std::string& text, const std::string& word) {
+bool begins_a_word(std::string_view text, const std::string& word) {
     std::size_t at = text.find(word);
-    while (at != std::string::npos) {
+    while (at != std::string_view::npos) {
         if (at == 0 || text[at - 1] == ' ') return true;
         at = text.find(word, at + 1);
     }
@@ -21,13 +22,16 @@ bool begins_a_word(const std::string& text, const std::string& word) {
 
 // SPEC-164: whether a record fits the filter. A tune whose header says "either" or "unknown" for its chip
 // model or its clock fits any choice of that line.
-bool fits(const IndexRecord& record, const SearchFilter& filter) {
+bool fits(const IndexEntry& record, const SearchFilter& filter) {
     if (!filter.is_set()) return true;
-    if (!record.present) return false;
-    if (filter.model != SidModel::FromTune && record.model != SidModel::FromTune && record.model != filter.model) return false;
-    if (filter.clock != C64Clock::FromTune && record.clock != C64Clock::FromTune && record.clock != filter.clock) return false;
-    if (filter.first_year != 0 && (record.year == 0 || record.year < filter.first_year)) return false;
-    if (filter.last_year != 0 && (record.year == 0 || record.year > filter.last_year)) return false;
+    if (!record.present()) return false;
+    const SidModel model = record.model();
+    const C64Clock clock = record.clock();
+    const int year = record.year();
+    if (filter.model != SidModel::FromTune && model != SidModel::FromTune && model != filter.model) return false;
+    if (filter.clock != C64Clock::FromTune && clock != C64Clock::FromTune && clock != filter.clock) return false;
+    if (filter.first_year != 0 && (year == 0 || year < filter.first_year)) return false;
+    if (filter.last_year != 0 && (year == 0 || year > filter.last_year)) return false;
     return true;
 }
 
@@ -66,17 +70,17 @@ SearchResults search(const Index& index, const std::string& query, const SearchF
             results.cut_short = true;
             break;
         }
-        const IndexRecord& record = index.records_[i];
+        const IndexEntry& record = index.records_[i];
         bool all = true;
         for (const std::string& word : words) {
-            if (!begins_a_word(record.search_text, word)) {
+            if (!begins_a_word(record.search_text(), word)) {
                 all = false;
                 break;
             }
         }
         if (!all || !fits(record, filter)) continue;
         ++results.total;
-        if (static_cast<int>(results.hits.size()) < kMaxSearchHits) results.hits.push_back(SearchHit{record.path, record.present});
+        if (static_cast<int>(results.hits.size()) < kMaxSearchHits) results.hits.push_back(SearchHit{std::string(record.path()), record.present()});
     }
     return results;
 }

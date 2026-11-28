@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <utility>
 
 #include "spz/collection.h"
@@ -182,7 +183,7 @@ struct Writer {
     void number(std::uint64_t v, int width) {
         for (int i = 0; i < width; ++i) *at++ = static_cast<std::uint8_t>(v >> (8 * i));
     }
-    void text(const std::string& s, int width, std::size_t most) {
+    void text(std::string_view s, int width, std::size_t most) {
         const std::size_t n = std::min(s.size(), most);
         number(n, width);
         if (n > 0) std::memcpy(at, s.data(), n);
@@ -190,13 +191,13 @@ struct Writer {
     }
 };
 
-std::size_t cut16(const std::string& s) { return std::min<std::size_t>(s.size(), 0xFFFF); }
+std::size_t cut16(std::string_view s) { return std::min<std::size_t>(s.size(), 0xFFFF); }
 
-Bytes write_index(const IndexHeader& header, bool complete, const std::vector<IndexRecord>& records) {
+Bytes write_index(const IndexHeader& header, bool complete, const std::vector<IndexEntry>& records) {
     std::size_t size = sizeof kMagic + 4 + 4 + 8 + 8 + 2 + cut16(header.root) + 4;
-    for (const IndexRecord& r : records) {
-        size += 4 + 2 + 8 + 8 + 2 + cut16(r.path) + 2 + cut16(r.title) + 2 + cut16(r.author) + 2 + cut16(r.released) + 1 +
-                std::min<std::size_t>(r.md5.size(), 0xFF);
+    for (const IndexEntry& r : records) {
+        size += 4 + 2 + 8 + 8 + 2 + cut16(r.path()) + 2 + cut16(r.title()) + 2 + cut16(r.author()) + 2 +
+                cut16(r.released()) + 1 + std::min<std::size_t>(r.md5().size(), 0xFF);
     }
     Bytes out(size);
     Writer w{out.data()};
@@ -208,25 +209,25 @@ Bytes write_index(const IndexHeader& header, bool complete, const std::vector<In
     w.number(static_cast<std::uint64_t>(header.database_modified_s), 8);
     w.text(header.root, 2, 0xFFFF);
     w.number(records.size(), 4);
-    for (const IndexRecord& r : records) {
-        w.number(r.present ? 1 : 0, 1);
-        w.number(static_cast<unsigned>(r.model), 1);
-        w.number(static_cast<unsigned>(r.clock), 1);
+    for (const IndexEntry& r : records) {
+        w.number(r.present() ? 1 : 0, 1);
+        w.number(static_cast<unsigned>(r.model()), 1);
+        w.number(static_cast<unsigned>(r.clock()), 1);
         w.number(0, 1);
-        w.number(static_cast<unsigned>(std::max(0, std::min(r.year, 9999))), 2);
-        w.number(r.size, 8);
-        w.number(static_cast<std::uint64_t>(r.modified_s), 8);
-        w.text(r.path, 2, 0xFFFF);
-        w.text(r.title, 2, 0xFFFF);
-        w.text(r.author, 2, 0xFFFF);
-        w.text(r.released, 2, 0xFFFF);
-        w.text(r.md5, 1, 0xFF);
+        w.number(static_cast<unsigned>(std::max(0, std::min(r.year(), 9999))), 2);
+        w.number(r.size(), 8);
+        w.number(static_cast<std::uint64_t>(r.modified_s()), 8);
+        w.text(r.path(), 2, 0xFFFF);
+        w.text(r.title(), 2, 0xFFFF);
+        w.text(r.author(), 2, 0xFFFF);
+        w.text(r.released(), 2, 0xFFFF);
+        w.text(r.md5(), 1, 0xFF);
     }
     return out;
 }
 
 // The whole read, with the flags too.
-bool read_index_file(const Bytes& file, IndexHeader* header, std::vector<IndexRecord>* records, bool* complete) {
+bool read_index_file(const Bytes& file, IndexHeader* header, std::vector<IndexEntry>* records, bool* complete) {
     Reader in{file};
     if (!in.has(sizeof kMagic) || std::memcmp(file.data(), kMagic, sizeof kMagic) != 0) return false;
     in.at = sizeof kMagic;
@@ -240,7 +241,7 @@ bool read_index_file(const Bytes& file, IndexHeader* header, std::vector<IndexRe
     if (!in.ok || h.format != Index::kFormat || (flags & ~1u) != 0) return false;
     const std::size_t smallest = 4 + 2 + 8 + 8 + 2 * 4 + 1;
     if (count > (file.size() - in.at) / smallest) return false;
-    std::vector<IndexRecord> out;
+    std::vector<IndexEntry> out;
     out.reserve(static_cast<std::size_t>(count));
     for (std::uint64_t n = 0; n < count; ++n) {
         IndexRecord r;
@@ -255,12 +256,12 @@ bool read_index_file(const Bytes& file, IndexHeader* header, std::vector<IndexRe
         r.md5 = in.text(1);
         if (!in.ok || present > 1 || model > 2 || clock > 2 || zero != 0 || r.year > 9999) return false;
         if (!is_collection_path(r.path) || !is_md5_text(r.md5)) return false;
-        if (!out.empty() && !path_comes_before(out.back().path, r.path)) return false;
+        if (!out.empty() && !path_comes_before(out.back().path(), r.path)) return false;
         r.present = present == 1;
         r.model = static_cast<SidModel>(model);
         r.clock = static_cast<C64Clock>(clock);
         r.search_text = search_text(r.path, r.title, r.author, r.released);
-        out.push_back(std::move(r));
+        out.emplace_back(r);
     }
     if (in.at != file.size()) return false;
     *header = std::move(h);
@@ -278,7 +279,52 @@ IndexRecord absent_record(const std::string& path) {
     return r;
 }
 
+IndexEntry absent_entry(const std::string& path) { return IndexEntry(absent_record(path)); }
+
+bool entry_comes_before(const IndexEntry& a, const IndexEntry& b) { return path_comes_before(a.path(), b.path()); }
+
 }  // namespace
+
+IndexEntry::IndexEntry(const IndexRecord& record)
+    : size_(record.size),
+      modified_s_(record.modified_s),
+      path_size_(static_cast<std::uint32_t>(record.path.size())),
+      search_size_(static_cast<std::uint32_t>(record.search_text.size())),
+      title_size_(static_cast<std::uint32_t>(record.title.size())),
+      author_size_(static_cast<std::uint32_t>(record.author.size())),
+      released_size_(static_cast<std::uint32_t>(record.released.size())),
+      md5_size_(static_cast<std::uint8_t>(std::min<std::size_t>(record.md5.size(), 0xFF))),
+      model_(static_cast<std::uint8_t>(record.model)),
+      clock_(static_cast<std::uint8_t>(record.clock)),
+      present_(record.present),
+      year_(static_cast<std::uint16_t>(std::max(0, std::min(record.year, 0xFFFF)))) {
+    const std::size_t total = std::size_t(path_size_) + search_size_ + title_size_ + author_size_ + released_size_ + md5_size_;
+    if (total == 0) return;
+    text_.reset(new char[total]);
+    char* at = text_.get();
+    for (const std::string* part : {&record.path, &record.search_text, &record.title, &record.author, &record.released}) {
+        if (!part->empty()) std::memcpy(at, part->data(), part->size());
+        at += part->size();
+    }
+    if (md5_size_ > 0) std::memcpy(at, record.md5.data(), md5_size_);
+}
+
+IndexRecord IndexEntry::record() const {
+    IndexRecord r;
+    r.path = std::string(path());
+    r.present = present_;
+    r.size = size_;
+    r.modified_s = modified_s_;
+    r.title = std::string(title());
+    r.author = std::string(author());
+    r.released = std::string(released());
+    r.model = model();
+    r.clock = clock();
+    r.year = year_;
+    r.md5 = std::string(md5());
+    r.search_text = std::string(search_text());
+    return r;
+}
 
 std::string search_text(const std::string& path, const std::string& title, const std::string& author,
                         const std::string& released) {
@@ -295,7 +341,12 @@ std::string search_text(const std::string& path, const std::string& title, const
 }
 
 bool read_index(const Bytes& file, IndexHeader* header, std::vector<IndexRecord>* records) {
-    return read_index_file(file, header, records, nullptr);
+    std::vector<IndexEntry> entries;
+    if (!read_index_file(file, header, &entries, nullptr)) return false;
+    records->clear();
+    records->reserve(entries.size());
+    for (const IndexEntry& entry : entries) records->push_back(entry.record());
+    return true;
 }
 
 Index::Index(Files* files, Clock* clock, const Listing* listing, std::string root, std::string index_file)
@@ -332,7 +383,7 @@ bool Index::load() {
     loaded_ = true;
     Bytes bytes;
     IndexHeader header;
-    std::vector<IndexRecord> records;
+    std::vector<IndexEntry> records;
     bool complete = false;
     const bool ok = files_->read(index_file_, kIndexFileLimit, &bytes) == FileStatus::Ok &&
                     read_index_file(bytes, &header, &records, &complete);
@@ -363,16 +414,17 @@ bool Index::save() {
 std::size_t Index::locate(const std::string& path) const {
     return static_cast<std::size_t>(
         std::lower_bound(records_.begin(), records_.end(), path,
-                         [](const IndexRecord& r, const std::string& p) { return path_comes_before(r.path, p); }) -
+                         [](const IndexEntry& r, const std::string& p) { return path_comes_before(r.path(), p); }) -
         records_.begin());
 }
 
-void Index::put(IndexRecord record, std::size_t* cursor) {
+void Index::put(const IndexRecord& record, std::size_t* cursor) {
+    IndexEntry entry(record);
     std::lock_guard<std::mutex> lock(mutex_);
     std::size_t at = records_.size();
     if (cursor != nullptr) {   // records put in order of path are usually just after the last one
         for (std::size_t i = *cursor; i < records_.size() && i < *cursor + 64; ++i) {
-            if (records_[i].path == record.path) {
+            if (records_[i].path() == record.path) {
                 at = i;
                 break;
             }
@@ -380,10 +432,10 @@ void Index::put(IndexRecord record, std::size_t* cursor) {
     }
     if (at == records_.size()) at = locate(record.path);
     if (cursor != nullptr) *cursor = at + 1;
-    if (at < records_.size() && records_[at].path == record.path) {
-        records_[at] = std::move(record);
+    if (at < records_.size() && records_[at].path() == record.path) {
+        records_[at] = std::move(entry);
     } else {
-        records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(at), std::move(record));
+        records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(at), std::move(entry));
     }
 }
 
@@ -410,44 +462,74 @@ bool Index::walk(const std::string& folder, bool deep, std::vector<OnDevice>* ou
     return true;
 }
 
+// In place (FIND-033): the records are changed where they are, and only a tune that is new to the index
+// moves the others, so a second set of all the records is never made.
 std::vector<Index::OnDevice> Index::reconcile(const std::vector<OnDevice>& device,
                                               const std::function<bool(const std::string&)>& in_scope) {
     std::vector<OnDevice> to_read;
     std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<IndexRecord> merged;
-    merged.reserve(records_.size() + device.size());
-    std::size_t i = 0, j = 0;
+    // First, in order of path: a record that goes is emptied (its path ""), one that is absent again is
+    // made so, and the tunes that are new to the index are counted.
+    std::size_t i = 0, j = 0, gone = 0, added = 0;
     const std::size_t R = records_.size(), D = device.size();
     while (i < R || j < D) {
-        const bool device_first = j < D && (i == R || path_comes_before(device[j].path, records_[i].path));
-        const bool record_first = !device_first && i < R && (j == D || path_comes_before(records_[i].path, device[j].path));
+        const bool device_first = j < D && (i == R || path_comes_before(device[j].path, records_[i].path()));
+        const bool record_first = !device_first && i < R && (j == D || path_comes_before(records_[i].path(), device[j].path));
         if (device_first) {
             // On the device and not in the index: a record that only has its path until its file is read.
-            merged.push_back(absent_record(device[j].path));
             to_read.push_back(device[j]);
+            ++added;
             ++j;
         } else if (record_first) {
-            IndexRecord& record = records_[i];
-            if (!in_scope(record.path)) {
-                merged.push_back(std::move(record));
-            } else if (listed(record.path)) {
+            IndexEntry& record = records_[i];
+            const std::string path(record.path());
+            if (!in_scope(path)) {
+                // kept as it is
+            } else if (listed(path)) {
                 // No longer on the device, and HVSC lists it: absent again (FIND-021).
-                if (record.present || !record.title.empty() || !record.md5.empty()) merged.push_back(absent_record(record.path));
-                else merged.push_back(std::move(record));
-            }   // else: no listing has it, and its record goes
+                if (record.present() || !record.title().empty() || !record.md5().empty()) record = absent_entry(path);
+            } else {
+                record = IndexEntry();   // no listing has it, and its record goes
+                ++gone;
+            }
             ++i;
         } else {
-            IndexRecord& record = records_[i];
+            const IndexEntry& record = records_[i];
             const OnDevice& tune = device[j];
-            if (!record.present || record.size != tune.info.size || record.modified_s != tune.info.modified_s) {
+            if (!record.present() || record.size() != tune.info.size || record.modified_s() != tune.info.modified_s) {
                 to_read.push_back(tune);
             }
-            merged.push_back(std::move(record));
             ++i;
             ++j;
         }
     }
-    records_ = std::move(merged);
+    // Then the records that go are closed up.
+    if (gone > 0) {
+        records_.erase(std::remove_if(records_.begin(), records_.end(), [](const IndexEntry& r) { return r.path().empty(); }),
+                       records_.end());
+    }
+    // And the new tunes are put in, from the end backwards, each record moved once to where it ends up.
+    if (added > 0) {
+        std::size_t r = records_.size();
+        const std::size_t total = r + added;
+        records_.reserve(total);
+        records_.resize(total);
+        std::size_t out = total, d = D;
+        while (d > 0 && out > r) {   // once out == r, every new tune is in, and the rest are where they belong
+            const std::string& path = device[d - 1].path;
+            const bool in_index = r > 0 && records_[r - 1].path() == path;
+            if (in_index || (r > 0 && path_comes_before(path, records_[r - 1].path()))) {
+                --r;
+                --out;
+                records_[out] = std::move(records_[r]);
+                if (in_index) --d;
+            } else {
+                --out;
+                records_[out] = absent_entry(path);
+                --d;
+            }
+        }
+    }
     return to_read;
 }
 
@@ -492,7 +574,7 @@ IndexRun Index::build(IndexReason reason, const std::function<bool()>& keep_goin
     const Millis began = clock_ ? clock_->now_ms() : 0;
     if (!fits || reason == IndexReason::User) {
         // Step one: a record for every tune of the listing, without opening any.
-        std::vector<IndexRecord> fresh;
+        std::vector<IndexEntry> fresh;
         if (listing_ != nullptr && listing_->is_open()) {
             // In batches, so that the listing's tunes (path, MD5 and lengths, ~9 MB for HVSC) are never all
             // held at once beside the old records and the new ones. A copy of the Listing shares its mapping,
@@ -501,13 +583,9 @@ IndexRun Index::build(IndexReason reason, const std::function<bool()>& keep_goin
             const int listed = listing.tune_count();
             fresh.reserve(static_cast<std::size_t>(listed));
             for (int first = 0; first < listed; first += kListingBatch) {
-                for (const ListedTune& tune : listing.tunes(first, kListingBatch)) fresh.push_back(absent_record(tune.path));
+                for (const ListedTune& tune : listing.tunes(first, kListingBatch)) fresh.push_back(absent_entry(tune.path));
             }
-            if (!std::is_sorted(fresh.begin(), fresh.end(),
-                                [](const IndexRecord& a, const IndexRecord& b) { return path_comes_before(a.path, b.path); })) {
-                std::sort(fresh.begin(), fresh.end(),
-                          [](const IndexRecord& a, const IndexRecord& b) { return path_comes_before(a.path, b.path); });
-            }
+            if (!std::is_sorted(fresh.begin(), fresh.end(), entry_comes_before)) std::sort(fresh.begin(), fresh.end(), entry_comes_before);
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -609,15 +687,16 @@ std::vector<IndexRecord> Index::records(int first, int count) const {
     if (count <= 0) return out;
     const std::size_t from = static_cast<std::size_t>(std::max(first, 0));
     const std::size_t to = std::min(records_.size(), from + static_cast<std::size_t>(count));
-    for (std::size_t i = from; i < to; ++i) out.push_back(records_[i]);
+    out.reserve(to > from ? to - from : 0);
+    for (std::size_t i = from; i < to; ++i) out.push_back(records_[i].record());
     return out;
 }
 
 bool Index::find(const std::string& path, IndexRecord* out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::size_t at = locate(path);
-    if (at >= records_.size() || records_[at].path != path) return false;
-    *out = records_[at];
+    if (at >= records_.size() || records_[at].path() != path) return false;
+    *out = records_[at].record();
     return true;
 }
 
