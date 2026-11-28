@@ -22,7 +22,8 @@ mark, as measured; the state save may leave the quick worker, a change to SPEC-0
    tunes (SPEC-240). Check: the test fails without the change and passes with it. **Done**: merged (`b1eaccb`); host
    `detail_ms_max` with slowed fsync 211 to 171 ms on present tunes; TSan integration level clean.
 4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order". **Done** (see Verification).
-5. Open the PR; merge on the owner's word. Then a package for the second sitting.
+5. Open the PR; merge on the owner's word. Then a package for the second sitting. **Done**: PR #15 merged
+   (`722e8f9`); the package was built from `722e8f9` and sent to the owner.
 
 Decided by the owner: SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms (written in
 SPEC-240 and FIND-037).
@@ -85,7 +86,7 @@ Rules for working here:
 ## Changes
 
 - sidplayzero, PRs #12, #13 and #14 merged (`78cc287` on main).
-- sidplayzero, branch `find-033-037` (worktree `wt-main`): this task.
+- sidplayzero, PR #15 (`find-033-037`) merged as `722e8f9`: this task.
 
 ## Verification
 
@@ -111,7 +112,10 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-The PR of `find-033-037`: wait for green and the owner's word; then a package for the second sitting.
+The owner's second sitting with the package from `722e8f9`: collection moved aside, then
+`./device-run.sh --only 4,5,8 sidplayzero_0.1.0-1_arm64.deb`. With the results, write findings (SPEC-243),
+close FIND-033, FIND-035, FIND-036 and FIND-037 as the results allow, and close the Phase 5 gate.
+FIND-007 waits for the USBSID-Pico.
 
 ## Subagent files
 
