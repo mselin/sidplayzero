@@ -33,9 +33,11 @@ brief the project started from, so the findings below are raised against that br
   estimated, not built: dropping the old records before step one (about 7 MB; searches would find nothing
   while it runs, a change of behaviour), updating in place in `reconcile` (about 12 MB at a start), and a
   smaller `IndexRecord` (about 7.5 MB always, 15 MB at a peak).
-- Status: open. For the owner: whether the budget should count the high-water mark, which includes the
-  clean file pages, or anonymous memory only (`RssAnon`); and whether to take the further cuts. The second
-  sitting measures the peak again with this change
+- Decided by the owner, 28 November 2026: the budget counts the high-water mark, as measured
+  (`peak_memory_kb`), clean file pages included. So the change above is not enough, and the further cuts
+  that change no behaviour are taken: a smaller `IndexRecord`, and updating in place in `reconcile`.
+  Dropping the old records before step one changes what a search finds while a build runs, and is not taken.
+- Status: open until the cuts are built and the peak is measured on the device
 
 ### FIND-037 The detail line at the sitting was slower than its budget, and was measured on absent tunes
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)
@@ -54,10 +56,11 @@ brief the project started from, so the findings below are raised against that br
   without the worker (`src/core/listing.cpp`, `src/core/collection.cpp`, `src/ui/browser_screen.cpp`). The
   simulator script `browse_detail_line_busy_worker.script` holds the quick worker on a slow file system and
   wants the line within 200 ms; it failed before the change. With the slowed fsync the host figure is 162 ms.
-- Status: open. For the owner: a present tune's line still reads its file on the quick worker and can wait
-  behind a save, and moving it needs a change to SPEC-022's one worker; the key script should rest on present
-  tunes, as SPEC-240 says; and whether the 200 ms includes the 150 ms rest, which SPEC-240's "after the
-  highlight rests" can be read either way. The second sitting measures the line again with this change
+- Decided by the owner, 28 November 2026: the change to SPEC-022 is approved. Saving state and settings
+  moves to a save worker of its own, so that a save no longer delays a present tune's line (`docs/spec.md`,
+  SPEC-022, with a new oracle). The key script is made to rest on present tunes, as SPEC-240 already says.
+- Status: open. Still for the owner: whether the 200 ms includes the 150 ms rest, which SPEC-240's "after the
+  highlight rests" can be read either way. Until then the self-test measures it as before, rest included
 
 ### FIND-036 The step-5 answer and the app's own record of the complete download disagree
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)

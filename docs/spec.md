@@ -222,7 +222,7 @@ implementation in `platform` and a fake for the tests.
   went through the interface.
 - Level: host-unit
 
-**SPEC-022 Threads.** The app's own code runs on six threads, and each kind of work has one home. Libraries
+**SPEC-022 Threads.** The app's own code runs on seven threads, and each kind of work has one home. Libraries
 may start threads of their own; none of the app's code runs on them except the audio callback.
 
 | Thread | Does | Must never |
@@ -230,7 +230,8 @@ may start threads of their own; none of the app's code runs on them except the a
 | UI | Runs LVGL, handles keys, owns the player's state machine and all screen objects | Call anything that can take more than 50 ms‡: no file, network, engine or child-process call |
 | Render | Runs the engine and fills the ring buffer (SPEC-070) | Touch LVGL or files |
 | Audio | miniaudio's callback: copies from the ring buffer to the device | Lock, allocate or wait |
-| Quick worker | Folder listing, reading a tune, reading headers for the detail line, saving state and settings, volume, backlight | Run a job that can take more than 2 s‡ |
+| Quick worker | Folder listing, reading a tune, reading headers for the detail line, volume, backlight | Run a job that can take more than 2 s‡ |
+| Save worker | Saving state and settings (SPEC-131, SPEC-132), so that a save never delays the detail line (FIND-037) | Do anything else |
 | Fetch worker | Downloads single tunes: the tune to be played, the one fetched ahead, and a playlist's (SPEC-141, SPEC-174) | Do anything else |
 | Long worker | Setting HVSC up, the complete download and unpacking, building the index and the listing, the speed measurement | Touch LVGL |
 
@@ -245,7 +246,8 @@ buffer and atomic counters.
   300 ms‡ and a volume key reaches the fake `SystemVolume` within 100 ms‡ of the fake clock; with the index
   build held by a slow `Files` fake, Enter on an absent tune makes its request at once, and so it does, part
   `releases`, while a release update's download is stalled; with a `Files` fake that takes 2 s to list a
-  folder, Tab, Down and ESC are still answered within 100 ms‡ (FIND-020); the integration level's
+  folder, Tab, Down and ESC are still answered within 100 ms‡ (FIND-020); with a `Files` fake that holds the state save for 2 s, a present tune's detail line
+  still shows within 200 ms‡ of the rest's end (FIND-037); the integration level's
   ThreadSanitizer run of the simulator tests gives no report; a test build makes the audio callback abort
   if it allocates or takes a lock, and the integration tests run without that abort.
 - Level: simulator, host-integration
