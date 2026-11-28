@@ -133,6 +133,7 @@ public:
         std::string why;
         if (!fakes_.load(options_.fakes, home_, &why)) return fail_plain(kStatusScriptError, why);
         files_.list_delay_ms = fakes_.list_delay_ms;
+        files_.sync_delay_ms = fakes_.sync_delay_ms;
         files_.root_writable = fakes_.root_writable;
 
         const platform::DisplayKind kind = options_.headless ? platform::DisplayKind::Memory : platform::default_display();
@@ -201,6 +202,10 @@ private:
     void stop_app() {
         stop_pulling();
         if (app_) {
+            // On the fake clock nothing moves the clock while the app leaves: a file operation held by
+            // `files.list_delay_ms` or `files.sync_delay_ms` gives up waiting and is done at once, so that
+            // the saves of SPEC-201 end (as the app's own at_exit seam does later for the workers).
+            files_.stopping = true;
             app_->shut_down();
             app_.reset();
         }
@@ -472,6 +477,7 @@ private:
             std::lock_guard<std::mutex> lock(files_.lock());
             if (!fakes_.set(name, trim(rest), &why)) throw Stop{kStatusScriptError, why, "", ""};
             files_.list_delay_ms = fakes_.list_delay_ms;
+            files_.sync_delay_ms = fakes_.sync_delay_ms;
             files_.root_writable = fakes_.root_writable;
         }
     }

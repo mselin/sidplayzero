@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The app's threads (SPEC-022), each an Executor that `core` hands work to: the UI thread's queue of
-// messages, and the quick, fetch and long workers and the render loop, each a thread of its own that runs
+// messages, and the quick, save, fetch and long workers and the render loop, each a thread of its own that runs
 // one job at a time, in the order asked.
 #pragma once
 
@@ -43,7 +43,7 @@ public:
     void post(std::function<void()> job) override;
     void post_first(std::function<void()> job);
     // The executor of the jobs that must not be lost at exit: they are posted to this worker, in their
-    // order among the others, and stop() still runs those that wait (the quick worker's saves of the
+    // order among the others, and stop() still runs those that wait (the save worker's saves of the
     // settings and the state, SPEC-201). Every other job that waits at exit is dropped.
     Executor* kept() { return &kept_; }
 

@@ -4,6 +4,8 @@
 #include "app/composition.h"
 
 #include <cstdio>
+#include <future>
+#include <memory>
 
 #include "platform/software_sound.h"
 
@@ -101,8 +103,18 @@ void Composition::stop() {
     timers_.clear();
     // Put the screen's brightness back if the app had turned it off (SPEC-207).
     if (screen_off_) screen_off_->at_exit();
-    // Write state.ini (SPEC-132).
-    if (state_) state_->save_now();
+    // Write state.ini (SPEC-132), on the save worker (SPEC-022), after any save that waits there, and wait
+    // for it: the workers are told to stop only once it is written.
+    if (state_) {
+        auto written = std::make_shared<std::promise<void>>();
+        std::future<void> done = written->get_future();
+        StateFile* state = state_.get();
+        app()->saves()->post([state, written] {
+            state->save_now();
+            written->set_value();
+        });
+        done.wait();
+    }
     // Tell the workers to stop: a download is cut short and keeps its partial file, `7z` and its group are
     // ended, the index keeps what it last saved.
     jobs_.stop();

@@ -66,7 +66,7 @@ private:
 };
 
 // The fake files, one operation at a time, with SPEC-253's `files.list_delay_ms`: a folder takes that long
-// of the fake clock to list.
+// of the fake clock to list; and `files.sync_delay_ms`: each flush to the card takes that long (FIND-037).
 class SimFiles : public Files {
 public:
     SimFiles(fake::Files* files, SimClock* clock, Holds* holds) : files_(files), clock_(clock), holds_(holds) {}
@@ -85,12 +85,16 @@ public:
     bool can_write(const std::string& folder) override;
 
     std::atomic<std::int64_t> list_delay_ms{0};
+    std::atomic<std::int64_t> sync_delay_ms{0};
     std::atomic<bool> root_writable{true};     // SPEC-253: `files.root_writable`
     // Set at exit: whatever waits for the clock gives up.
     std::atomic<bool> stopping{false};
     std::mutex& lock() { return mutex_; }
 
 private:
+    // Waits `delay` ms of the fake clock; meanwhile the thread counts as settled (SPEC-253).
+    void hold_for(std::int64_t delay);
+
     fake::Files* files_;
     SimClock* clock_;
     Holds* holds_;
@@ -157,6 +161,7 @@ struct SimFakes {
     fake::SoundBackend backend;
     std::string folder;                  // the --fakes folder, "" if none
     std::int64_t list_delay_ms = 0;
+    std::int64_t sync_delay_ms = 0;
     bool root_writable = true;
     std::size_t samples_saved = 0;       // how much of the received samples `save-samples` has written out
 

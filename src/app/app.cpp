@@ -117,11 +117,13 @@ void App::shut_down() {
         each.second.timer = 0;
     }
     parts_->stop();
-    // The workers stop: each ends the job that runs, and drops those that wait; the quick worker still runs
-    // the saves that wait (App::saves()).
+    // The workers stop: each ends the job that runs, and drops those that wait; the save worker still runs
+    // the saves that wait (App::saves()), and the quick worker its kept jobs (App::quick_kept()). The save
+    // worker stops last, so that a save a job of another worker asked for on its way out is still made.
     quick_.stop();
     fetch_.stop();
     long_.stop();
+    save_.stop();
     // The measurements, once everything has stopped.
     parts_->write_metrics(seams_.clock->now_ms() - asked_to_leave_ms_);
     // The screens go, and their LVGL objects with them, then what they used.
@@ -482,7 +484,7 @@ void App::pump() {
 bool App::settled() const {
     if (!ui_.empty() || dirty_) return false;
     if (!panel_ && !help_open_ && !after_overlay_.empty()) return false;
-    for (const Worker* worker : {&quick_, &fetch_, &long_}) {
+    for (const Worker* worker : {&quick_, &save_, &fetch_, &long_}) {
         if (worker->idle()) continue;
         // A job that waits for the fake clock, or for an answer a fake holds back, counts as settled.
         if (!(seams_.held && worker->running() && seams_.held(worker->id()))) return false;
