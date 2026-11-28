@@ -45,6 +45,8 @@ brief the project started from, so the findings below are raised against that br
   removes tunes in many places at once equals an index built from nothing). On the host the benchmark's
   peak fell from 70.8 to 48.2 MB, the start's from 61.3 to 38.6 MB, and the resident size while playing
   from 49.9 to 38.6 MB. The same cuts on the device suggest about 43 MB (80.8 MB less the host's 38 MB).
+- The two further cuts estimated after this (an absent tune's search text made on demand, about 2 to 3 MB;
+  the index saved in parts, about 4 MB) are left out, by the owner's decision of 28 November 2026.
 - Status: open until the peak is measured on the device
 
 ### FIND-037 The detail line at the sitting was slower than its budget, and was measured on absent tunes
