@@ -13,7 +13,7 @@ mark, as measured; the state save may leave the quick worker, a change to SPEC-0
 ## Plan
 
 1. Write the decisions into FIND-033 and FIND-037, and SPEC-022's new thread into `docs/spec.md`. Check:
-   `check_repo.py` OK.
+   `check_repo.py` OK. **Done** (`8cf6774`).
 2. Memory (agent, worktree `wt-mem2`): cuts that change no behaviour, a smaller `IndexRecord` and updating in
    place in `reconcile`. Check: index unit tests pass; host peak measured as in `handover-memory.md`.
 3. Save worker (agent, worktree `wt-save`): saving state and settings on a thread of its own; a simulator
@@ -111,9 +111,10 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 1, then start the two agents of steps 2 and 3.
+Wait for the two agents of steps 2 and 3; read their files, merge `mem2` and `save-worker` into
+`find-033-037`, then step 4.
 
 ## Subagent files
 
-- scratchpad `handover-mem2.md`: memory cuts, worktree `wt-mem2`; not started.
-- scratchpad `handover-save.md`: the save worker, worktree `wt-save`; not started.
+- scratchpad `handover-mem2.md`: memory cuts, worktree `wt-mem2`, branch `mem2`; running.
+- scratchpad `handover-save.md`: the save worker, worktree `wt-save`, branch `save-worker`; running.
