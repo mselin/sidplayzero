@@ -19,8 +19,9 @@ mark, as measured; the state save may leave the quick worker, a change to SPEC-0
    host peak 70.8 to 48.2 MB, about 43 MB estimated on the device; unit 0 not in order, fuzz passes.
 3. Save worker (agent, worktree `wt-save`): saving state and settings on a thread of its own; a simulator
    test that holds the save and wants a present tune's line within 200 ms; the key script rests on present
-   tunes (SPEC-240). Check: the test fails without the change and passes with it.
-4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order".
+   tunes (SPEC-240). Check: the test fails without the change and passes with it. **Done**: merged (`b1eaccb`); host
+   `detail_ms_max` with slowed fsync 211 to 171 ms on present tunes; TSan integration level clean.
+4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order". **Done** (see Verification).
 5. Open the PR; merge on the owner's word. Then a package for the second sitting.
 
 Decided by the owner: SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms (written in
@@ -88,14 +89,11 @@ Rules for working here:
 
 ## Verification
 
-- Build with WERROR of `device-sitting-2` at `4c69ee6`: OK.
-- `python3 -m pytest tests/framework/integration/test_device_script.py`: 12 passed.
-- The audio fix has no host test (the platform sink has none); it is checked at the second sitting.
-- `tools/test unit` with WERROR at `4c9ed50` (merged tree): 2168 tests, 1910 passed, 0 not in order.
-- `tools/test simulator` with WERROR at `4c9ed50`: 590 tests, 495 passed, 95 skipped, 0 not in order.
-- One earlier simulator run at `4c9ed50` had `hvsc_notice_play.script:10` (`expect title = /MUSICIANS`)
-  not in order; run alone ten times it passed every time, and the rerun of the level passed: load-dependent,
-  not caused by the merges. Not yet explained.
+- `tools/test unit` with WERROR on the merged tree: 2174 tests, 1915 passed, 0 not in order.
+- `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
+- On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
+- On `mem2` alone (agent): `tools/test fuzz` 13 passed, `index_fuzz` included.
+- Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
 
@@ -113,10 +111,9 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Wait for the save-worker agent (step 3); read `handover-save.md`, merge `save-worker` into `find-033-037`,
-then step 4.
+The PR of `find-033-037`: wait for green and the owner's word; then a package for the second sitting.
 
 ## Subagent files
 
 - scratchpad `handover-mem2.md`: memory cuts, worktree `wt-mem2`, branch `mem2`; done, merged (`db6b7c5`).
-- scratchpad `handover-save.md`: the save worker, worktree `wt-save`, branch `save-worker`; running.
+- scratchpad `handover-save.md`: the save worker, worktree `wt-save`, branch `save-worker`; done, merged (`b1eaccb`).
