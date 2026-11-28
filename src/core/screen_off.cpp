@@ -16,8 +16,8 @@ void put_back(Backlight* backlight, StateFile* state) {
 
 }  // namespace
 
-ScreenOff::ScreenOff(Clock* clock, Executor* quick, Backlight* backlight, StateFile* state)
-    : clock_(clock), quick_(quick), backlight_(backlight), state_(state) {}
+ScreenOff::ScreenOff(Clock* clock, Executor* quick, Backlight* backlight, StateFile* state, Executor* saves)
+    : clock_(clock), quick_(quick), saves_(saves), backlight_(backlight), state_(state) {}
 
 ScreenOff::~ScreenOff() {
     if (timer_set_) clock_->cancel(timer_);
@@ -85,16 +85,30 @@ void ScreenOff::rearm() {
     timer_ = clock_->call_after(static_cast<std::int64_t>(after_s_) * 1000, [this] {
         timer_set_ = false;
         off_ = true;
-        // The timer fires on the UI thread, which touches neither the card nor the backlight (SPEC-022).
+        // The timer fires on the UI thread, which touches neither the card nor the backlight (SPEC-022):
+        // the quick worker reads the brightness, the save worker writes it to the card, and then the quick
+        // worker turns the backlight off.
         Backlight* backlight = backlight_;
         StateFile* state = state_;
-        quick_->post([backlight, state] {
+        Executor* quick = quick_;
+        Executor* saves = saves_;
+        quick_->post([backlight, state, quick, saves] {
             int percent = 0;
             if (!backlight->get(&percent)) return;
             // The brightness to put back is on the card before the backlight goes off.
             state->set_backlight_saved(percent);
-            if (state->save_now() != FileStatus::Ok) return;
-            backlight->set(0);
+            if (saves == nullptr) {
+                if (state->save_now() == FileStatus::Ok) backlight->set(0);
+                return;
+            }
+            saves->post([backlight, state, quick] {
+                if (state->save_now() != FileStatus::Ok) return;
+                quick->post([backlight, state] {
+                    // A key, or the end of playing, may have put the brightness back meanwhile: a job
+                    // of the quick worker before this one, which cleared backlight_saved.
+                    if (state->state().backlight_saved >= 0) backlight->set(0);
+                });
+            });
         });
     });
 }

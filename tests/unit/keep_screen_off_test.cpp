@@ -274,4 +274,49 @@ TEST_CASE("SPEC-207 with a backlight that cannot be changed the setting is not a
     CHECK_FALSE(has_line(rig.card(), "backlight_saved = 70"));
 }
 
+TEST_CASE("SPEC-207 SPEC-022 with a save worker of its own, the backlight goes off only once the save worker has written state.ini, and a key meanwhile keeps it on [parts: screen-off]") {
+    TempFolder folder;
+    spz::fake::Files files;
+    spz::fake::Clock clock;
+    spz::fake::Executor quick;
+    spz::fake::Executor saves;
+    WatchedBacklight backlight;
+    const std::string path = folder.file("state.ini");
+    spz::StateFile state(&files, &clock, &saves, path);
+    spz::ScreenOff screen(&clock, &quick, &backlight, &state, &saves);
+    state.load();
+    screen.at_start();
+    screen.set_after_s(10);
+    CHECK_FALSE(screen.key());
+    screen.set_playing(true);
+
+    // The quick worker reads the brightness; the card does not have it yet, so the backlight stays on.
+    clock.advance(10000);
+    quick.run_all();
+    CHECK(backlight.level == 70);
+    CHECK_FALSE(has_line(text_on_disk(path), "backlight_saved = 70"));
+    // The save worker writes it; then the quick worker turns the backlight off.
+    saves.run_all();
+    CHECK(has_line(text_on_disk(path), "backlight_saved = 70"));
+    CHECK(backlight.level == 70);
+    quick.run_all();
+    CHECK(backlight.level == 0);
+    CHECK(screen.is_off());
+
+    // The next time, a key comes after the brightness is read and before the save is written: the key
+    // puts the brightness back, and the backlight is not turned off after it.
+    CHECK(screen.key());
+    quick.run_all();
+    REQUIRE(backlight.level == 70);
+    clock.advance(10000);
+    quick.run_all();
+    CHECK(screen.key());
+    saves.run_all();
+    const int sets = backlight.sets();
+    quick.run_all();
+    CHECK(backlight.level == 70);
+    CHECK(backlight.sets() == sets + 1);   // the brightness put back, and nothing else
+    CHECK(state.state().backlight_saved == -1);
+}
+
 #endif  // SPZ_PART_SCREEN_OFF

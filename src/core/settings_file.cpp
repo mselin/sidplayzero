@@ -284,8 +284,8 @@ struct SettingsFile::Saved {
     std::atomic<FileStatus> last{FileStatus::Ok};
 };
 
-SettingsFile::SettingsFile(Files* files, Executor* quick, std::string path)
-    : files_(files), quick_(quick), path_(std::move(path)), saved_(std::make_shared<Saved>()) {}
+SettingsFile::SettingsFile(Files* files, Executor* saves, std::string path)
+    : files_(files), saves_(saves), path_(std::move(path)), saved_(std::make_shared<Saved>()) {}
 
 void SettingsFile::load() {
     {
@@ -383,7 +383,7 @@ bool SettingsFile::set(const std::string& key, const std::string& text) {
     Files* files = files_;
     const std::string path = path_;
     std::shared_ptr<Saved> saved = saved_;
-    quick_->post([files, path, contents, saved] {
+    saves_->post([files, path, contents, saved] {
         saved->last = safe_write(files, path, Bytes(contents.begin(), contents.end()));
     });
     return true;

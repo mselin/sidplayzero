@@ -54,8 +54,9 @@ SettingsRead read_settings(const Bytes& file);
 // The settings in force, and their file.
 class SettingsFile {
 public:
-    // `quick` is the quick worker (SPEC-022): every save is handed to it. `path` is spz::settings_path().
-    SettingsFile(Files* files, Executor* quick, std::string path);
+    // `saves` is the save worker (SPEC-022): every save is handed to it, in the order of the changes. `path`
+    // is spz::settings_path().
+    SettingsFile(Files* files, Executor* saves, std::string path);
     SettingsFile(const SettingsFile&) = delete;
     SettingsFile& operator=(const SettingsFile&) = delete;
 
@@ -80,7 +81,7 @@ public:
     // found a fault, and "" otherwise.
     std::string take_notice();
 
-    // Changes one setting, at once, and hands the save to the quick worker: the whole file is written again
+    // Changes one setting, at once, and hands the save to the save worker: the whole file is written again
     // through spz::safe_write(), keeping, as they were, the comments and the lines of keys the app does not
     // know. False, with nothing changed and nothing written, if set_setting() refuses the value.
     bool set(const std::string& key, const std::string& text);
@@ -89,11 +90,11 @@ public:
     FileStatus last_save() const;
 
 private:
-    struct Saved;   // how the last save ended, shared with the save on the quick worker
+    struct Saved;   // how the last save ended, shared with the save on the save worker
     std::string file_text() const;
 
     Files* files_;
-    Executor* quick_;
+    Executor* saves_;
     std::string path_;
     mutable std::mutex lock_;   // held by load() and set() while they change settings_, and by copy()
     Settings settings_;

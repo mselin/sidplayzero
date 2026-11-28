@@ -127,8 +127,13 @@ public:
     Executor* fetch_worker() override { return &fetch_; }
     Executor* long_worker() override { return &long_; }
     ui::Services& services() override { return services_; }
-    // The quick worker, for the jobs that must still run when the app leaves: the saves of SPEC-201.
-    Executor* saves() { return quick_.kept(); }
+    // The save worker (SPEC-022): saving the state and the settings (SPEC-131, SPEC-132), and nothing else,
+    // so that a save never delays the quick worker's detail line (FIND-037). Its jobs still run when the
+    // app leaves (SPEC-201).
+    Executor* saves() { return save_.kept(); }
+    // The quick worker, for its jobs that must still run when the app leaves: the brightness put back
+    // (SPEC-207).
+    Executor* quick_kept() { return quick_.kept(); }
     void notice(const std::string& id, const std::map<std::string, std::string>& about = {}) override;
     void answer(const std::string& id, const std::map<std::string, std::string>& about = {}) override;
     bool open(const std::string& screen) override;
@@ -211,6 +216,7 @@ private:
     // The threads, last: they go first, so that no job of theirs outlives what it uses.
     UiQueue ui_;
     Worker quick_{"spz-quick"};
+    Worker save_{"spz-save"};
     Worker fetch_{"spz-fetch"};
     Worker long_{"spz-long"};
     // The composition is made in the constructor's body, once the threads run, and goes before them.

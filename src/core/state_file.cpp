@@ -172,8 +172,8 @@ struct StateFile::Saved {
     }
 };
 
-StateFile::StateFile(Files* files, Clock* clock, Executor* quick, std::string path)
-    : files_(files), clock_(clock), quick_(quick), path_(std::move(path)), saved_(std::make_shared<Saved>()) {}
+StateFile::StateFile(Files* files, Clock* clock, Executor* saves, std::string path)
+    : files_(files), clock_(clock), saves_(saves), path_(std::move(path)), saved_(std::make_shared<Saved>()) {}
 
 StateFile::~StateFile() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -227,11 +227,11 @@ void StateFile::timer_fired() {
         contents = file_text();
         changes = changes_;
     }
-    // The timer fires on the UI thread, which touches no file: the write is the quick worker's (SPEC-022).
+    // The timer fires on the UI thread, which touches no file: the write is the save worker's (SPEC-022).
     Files* files = files_;
     const std::string path = path_;
     std::shared_ptr<Saved> saved = saved_;
-    quick_->post([files, path, contents, changes, saved] { saved->write(files, path, contents, changes); });
+    saves_->post([files, path, contents, changes, saved] { saved->write(files, path, contents, changes); });
 }
 
 void StateFile::set_browser(const std::string& folder, const std::string& entry) {
