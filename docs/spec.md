@@ -247,7 +247,7 @@ buffer and atomic counters.
   build held by a slow `Files` fake, Enter on an absent tune makes its request at once, and so it does, part
   `releases`, while a release update's download is stalled; with a `Files` fake that takes 2 s to list a
   folder, Tab, Down and ESC are still answered within 100 ms‡ (FIND-020); with a `Files` fake that holds the state save for 2 s, a present tune's detail line
-  still shows within 200 ms‡ of the rest's end (FIND-037); the integration level's
+  still shows within 200 ms‡ of the last key, SPEC-046's rest included (FIND-037); the integration level's
   ThreadSanitizer run of the simulator tests gives no report; a test build makes the audio callback abort
   if it allocates or takes a lock, and the integration tests run without that abort.
 - Level: simulator, host-integration
@@ -2462,7 +2462,7 @@ are set up from the `--fakes` folder:
 |---|---|
 | `home/` | Copied into the home folder before the start: a collection, settings, playlists |
 | `http.tsv` | The fake `HttpClient`: lines of URL, status, the file with the body, and options (`stall`, `cut=BYTES`, `etag=TEXT`, `error=connect`, `error=timeout`, `error=tls`). A URL not listed answers 404. Without this file, any request fails the run |
-| `fakes.ini` | Starting values: `memory.available_mib`, `memory.swap_free_mib`, `files.free_mib`, `files.list_delay_ms`, `files.root_writable`, `volume.level`, `volume.works`, `backlight.level`, `backlight.writable`, `unpacker.available`, `unpacker.tree`, `engine.speed` |
+| `fakes.ini` | Starting values: `memory.available_mib`, `memory.swap_free_mib`, `files.free_mib`, `files.list_delay_ms`, `files.sync_delay_ms`, `files.root_writable`, `volume.level`, `volume.works`, `backlight.level`, `backlight.writable`, `unpacker.available`, `unpacker.tree`, `engine.speed` |
 
 A script is lines of these commands; a line starting with `#` is a comment:
 

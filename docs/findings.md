@@ -71,7 +71,15 @@ brief the project started from, so the findings below are raised against that br
   SPEC-022, with a new oracle). The key script is made to rest on present tunes, as SPEC-240 already says.
   The owner also decided that the 200 ms runs from the last key and includes the rest of 150 ms, as the
   self-test already measures it; SPEC-240's row now says so.
-- Status: open until the save worker is built and the line is measured on the device
+- Built: saving state and settings runs on a save worker, `spz-save`. That covers the 2-s save, settings, the
+  save when the screen goes off, and the save at exit, which the app waits for (`src/app/app.h`,
+  `src/app/composition.cpp`, `src/core/screen_off.cpp`). The key script rests on the set's present tunes
+  when the first folder has none (`src/app/selftest_script.cpp`). The simulator test
+  `browse_detail_line_slow_save.script` holds the save with the new `fakes.ini` key `files.sync_delay_ms`
+  (now in SPEC-253's list), and wants the line within 200 ms of the last key; it fails without the save
+  worker. The oracle in SPEC-022 now counts from the last key, as decided. On the host with each fsync slowed
+  by 250 ms, `detail_ms_max` on present tunes went from 211 to 171 ms, and `search_ms_max` from 289 to 20 ms.
+- Status: open until the line is measured on the device
 
 ### FIND-036 The step-5 answer and the app's own record of the complete download disagree
 - Phase: 5, implementation (found in the results of the device sitting, 28 November 2026)
