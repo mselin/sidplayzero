@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPEC-022 with a Files fake that holds the state save for 2 s, a present tune's detail line still shows within 200 ms of the rest's end
+# SPEC-022 with a Files fake that holds the state save for 2 s, a present tune's detail line still shows within 200 ms of the last key, the rest included
 # parts: detail
 # fixture: collections/85/C64Music/DOCUMENTS C64Music/DOCUMENTS
 # fixture: collections/85/C64Music/MUSICIANS/T C64Music/MUSICIANS/T
