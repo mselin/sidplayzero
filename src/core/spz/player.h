@@ -2,6 +2,9 @@
 // The player (SPEC-060 to SPEC-069, SPEC-079): one state machine, on the UI thread. It owns the queue,
 // decides what plays next, and makes sound only through a SoundBackend (SPEC-025). It reads files on a
 // worker, asks a TuneFetcher for tunes that are not on the device, and tells a listener what changed.
+//
+// This header is what the rest of the app needs. How the player works is told in player.cpp and the three
+// files it names; the private part below lists their functions in the same order.
 #pragma once
 
 #include <atomic>
@@ -189,59 +192,80 @@ private:
         std::uint64_t token = 0;
     };
 
-    struct LoadJob;                       // what the worker is given, and what it gives back
+    struct LoadJob;                       // what the worker is given, and what it gives back (player_load.cpp)
     struct LoadResult;
-    // The worker's part of a load. False, with nothing to post, when the player has moved on before it began.
-    static bool run_load(const LoadJob& job, Files* files, SoundBackend* backend,
-                         const std::atomic<std::uint64_t>& current, LoadResult* out);
 
-    void notify();
-    void notice(const std::string& id);
-    // Moves to a new generation: every job, answer and timer of the one before is left to come to nothing.
-    void new_generation();
-    void cancel_timer(Clock::TimerId* id);
-    Clock::TimerId timer(Millis ms, void (Player::*fn)());
-    bool loaded() const;                  // Playing or Paused: the backend has the subtune
-    void unload();                        // stop() to the backend if it has a subtune
-    void give_up_fetches();               // cancels the fetches in flight, and forgets the fetch-ahead
-    bool refuse_while_off();              // SPEC-144: true, with MSG_UNPACKING, while playing is off
-
-    // The current entry becomes the queue's current one, and it is played: `subtune` 0 for the entry's own.
-    void go_to_entry(Reach reach, int subtune);
-    // Loads the current entry's file again: Loading, and a job for the worker.
-    void load_current(int subtune);
-    void loaded_result(const LoadResult& result);
-    void absent(const LoadResult& result);
-    void missing();
-    void request(bool attended);          // asks the fetcher for the current entry: Fetching
-    void ask_unattended();                // an unattended entry that is absent: may it be requested?
-    void fetch_answer(std::uint64_t generation, std::uint64_t token, const FetchResult& result);
-    void ahead_answer(std::uint64_t token, const FetchResult& result);
-    void ahead_checked(std::uint64_t generation, const std::string& path, bool present, bool listed);
-    void fail(const std::string& message);
-    void stop_playback(const std::string& notice_id);   // → Idle, from playback by itself
-    bool drives_backend() const;                        // the last player made on the backend is this one
-    // Playback by itself moves on: to the next entry (SPEC-062, SPEC-065), passing over what it must.
-    void pass_over();
-    void next_unattended();
-    void wait_over();                     // Waiting is over
-    void unattended_wait_over();          // SPEC-069's 2 s in Failed are over
-    void started(bool fresh);             // the subtune is playing (from its start, or again after a pause)
-    void paused();                        // Playing is left: its timers stop
+    // ---- player.cpp: the keys, and moving on by itself ----------------------------------------------------
+    bool drives_backend() const;          // the last player made on the backend is this one
     bool shuffle_on() const;              // the settings, as far as their parts are built (SPEC-115)
     bool repeat_all() const;
     WhenSongEnds when_song_ends() const;
+
+    // Moves to a new generation: every job, answer and timer of the one before is left to come to nothing.
+    void new_generation();
+    Clock::TimerId timer(Millis ms, void (Player::*fn)());
+    void cancel_timer(Clock::TimerId* id);
+
+    // The current entry becomes the queue's current one, and it is played: `subtune` 0 for the entry's own.
+    void go_to_entry(Reach reach, int subtune);
+    void forget_tune();                   // what is known of the tune, and chosen for it: another is current
+    int subtune_stepped_from() const;
+    void step_to_subtune(int subtune);
+    int subtune_played_last() const;      // of the current tune; 0 for the entry's own
+    bool refuse_while_off();              // SPEC-144: true, with MSG_UNPACKING, while playing is off
+    void unload();                        // stop() to the backend if it has a subtune
+    void go_idle(const std::string& notice_id);   // → Idle; "" for no notice
+
+    int entry_subtune() const;            // the subtune the current entry names, if the tune has it; else 0
+    bool next_is_subtune() const;         // what follows the song by SPEC-065 is the tune's next subtune
+    // Playback by itself moves on: to the next entry (SPEC-062, SPEC-065), passing over what it must.
+    void next_unattended();
+    void pass_over();
+    void fail(const std::string& message);
+    void unattended_wait_over();          // SPEC-069's 2 s in Failed are over
+    void forget_failures();               // something played, or a key was pressed: the counts start again
+
+    void notify();
+    void notice(const std::string& id);
+    bool loaded() const;                  // Playing or Paused: the backend has the subtune
+
+    // ---- player_load.cpp: from a path to sound ------------------------------------------------------------
+    // Loads the current entry's file again: Loading, and a job for the worker.
+    void load_current(int subtune);
+    LoadJob load_job(int subtune) const;
+    std::string full_path(const std::string& path) const;
+    // The worker's part of a load. False, with nothing to post, when the player has moved on meanwhile.
+    static bool run_load(const LoadJob& job, Files* files, SoundBackend* backend,
+                         const std::atomic<std::uint64_t>& current, LoadResult* out);
+    void loaded_result(const LoadResult& result);
+    void take_tune(const LoadResult& result);
+    void start_song();
+    void started(bool fresh);             // the subtune is playing (from its start, or again after a pause)
+    void paused();                        // Playing is left: its timers stop
+
+    // ---- player_fetch.cpp: a tune that is not on the device -----------------------------------------------
+    void missing();
+    void absent(const std::vector<Millis>& lengths);
+    void absent_unattended();
+    void wait_to_fetch(Millis wait);      // → Waiting
+    void wait_over();
+    void ask_unattended();                // an unattended entry that is absent: may it be requested?
+    void request(bool attended);          // asks the fetcher for the current entry: Fetching
+    void fetch_answer(std::uint64_t generation, std::uint64_t token, const FetchResult& result);
+    void give_up_fetches();               // cancels the fetches in flight, and forgets the fetch-ahead
     void arm_ahead();
     void ahead_due();
+    void ahead_checked(std::uint64_t generation, const std::string& path, bool present, bool listed);
+    void ahead_answer(std::uint64_t token, const FetchResult& result);
+
+    // ---- player_sound.cpp: voices, filters, and an engine that cannot keep up ------------------------------
+    void reset_tune_choices();
+    void send_controls();                 // mutes and filters to the backend after a load
     void tick();                          // SPEC-079: once a second while Playing
     void too_slow();
     void reload_light();
-    void send_controls();                 // mutes and filters to the backend after a load
-    void reset_tune_choices();
-    int entry_subtune() const;            // the subtune the current entry names, if the tune has it; else 0
-    bool next_is_subtune() const;         // what follows the song by SPEC-065 is the tune's next subtune
-    std::string full_path(const std::string& path) const;
 
+    // ---- What it works with --------------------------------------------------------------------------------
     PlayerSeams seams_;
     PlayerOptions options_;
     const Settings* settings_ = nullptr;
@@ -255,6 +279,7 @@ private:
     Roms roms_;
     bool playing_off_ = false;
 
+    // ---- The current entry, as status() reports it --------------------------------------------------------
     PlayerState state_ = PlayerState::Idle;
     bool has_entry_ = false;
     Entry entry_;
@@ -271,6 +296,7 @@ private:
     C64Clock c64_clock_ = C64Clock::Pal;
     bool model_forced_ = false, clock_forced_ = false;
 
+    // ---- How it came to be current, and what is waited for ------------------------------------------------
     std::uint64_t generation_ = 0;
     Reach reach_ = Reach::Key;
     int want_subtune_ = 0;                // the subtune the load in progress is for; 0: the entry's own
