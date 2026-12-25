@@ -1,0 +1,9 @@
+# What counts as switching a gate or a warning off, one regular expression per line. This list replaces the
+# one in tools/gates/run. A line that starts with # is a comment, hence the [#].
+jscpd:ignore-(start|end)
+[#][[:space:]]*noqa
+[#][[:space:]]*lizard[[:space:]]+forgive
+GENERATED CODE
+cppcheck-suppress
+[#]pragma[[:space:]]+(GCC|clang)[[:space:]]+diagnostic[[:space:]]+ignored
+NOLINT

@@ -1,0 +1,9 @@
+# vulture settings for the dead-code gate. The gate passes this file with
+# --config, so [tool.vulture] in a pyproject.toml cannot hide findings from it.
+[tool.vulture]
+min_confidence = 60
+# What only a framework calls: http.server and socketserver, and unittest's TestResult.
+ignore_names = [
+  "do_GET", "do_HEAD", "log_message", "handle_error", "client_address",
+  "addError", "addFailure", "addSkip", "addSubTest", "addSuccess",
+]

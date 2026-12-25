@@ -1,0 +1,8 @@
+# Directories where helper and support files may be created, one per line.
+# A new file named *util*, *helper* or *support* anywhere else fails the helpers gate.
+src/core/
+tests/fakes/
+tests/framework/
+tests/unit/
+tests/simulator/
+tools/testing/

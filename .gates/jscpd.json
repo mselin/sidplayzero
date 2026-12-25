@@ -1,0 +1,13 @@
+{
+  "minTokens": 50,
+  "minLines": 5,
+  "mode": "weak",
+  "format": ["c", "cpp", "c-header", "python"],
+  "ignore": [
+    "src/ui/fonts/**",
+    "tests/fixtures/**",
+    "**/*_test.cpp",
+    "**/*_fuzz.cpp",
+    "**/test_*.py"
+  ]
+}
