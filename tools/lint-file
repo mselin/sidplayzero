@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The quick check for one file, by its kind: `make lint-file FILE=path`, which a hook runs after each edit.
+# Only checks that need nothing downloaded and nothing built. A kind with no check here passes, and so does a
+# C++ source where no build has been configured yet: the compiler's options come from the build.
+# usage: tools/lint-file <path>
+set -euo pipefail
+
+file=${1:?usage: tools/lint-file <path>}
+[ -f "$file" ] || exit 0
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+have() { command -v "$1" >/dev/null 2>&1; }
+
+shell_script() {
+  bash -n "$file"
+  # -x and -P: a hook's `source=tools/hooks/lib.sh` is followed from the repository root.
+  if have shellcheck; then shellcheck -x -P "$root" "$file"; fi
+}
+
+# The compiler reads the file with the options of the first build that has it, and writes nothing, so a build
+# that runs meanwhile is not disturbed. Warnings in src/ are errors, as in CI. A header has no options of its
+# own: the next build checks it.
+cpp_source() {
+  have ninja || return 0
+  python3 - "$root" "$(cd "$(dirname "$file")" && pwd -P)/${file##*/}" <<'PY'
+import json, pathlib, shlex, subprocess, sys
+root, source = pathlib.Path(sys.argv[1]), sys.argv[2]
+for name in ("unit", "simulator", "fuzz"):
+    build = root / "build" / name
+    if not (build / "build.ninja").is_file():
+        continue
+    listing = subprocess.run(["ninja", "-C", build, "-t", "compdb"], capture_output=True, text=True).stdout
+    try:
+        entries = json.loads(listing[listing.index("["):])
+    except ValueError:
+        continue
+    entry = next((e for e in entries if e["file"] == source and e["command"]), None)
+    if entry is None:
+        continue
+    words, command = iter(shlex.split(entry["command"])), []
+    for word in words:
+        if word in ("-MT", "-MF", "-o"):
+            next(words)
+        elif word not in ("-MD", "-c"):
+            command.append(word)
+    strict = ["-Werror"] if source.startswith(f"{root}/src/") else []
+    sys.exit(subprocess.run([*command, "-fsyntax-only", *strict], cwd=entry["directory"]).returncode)
+PY
+}
+
+case "$file" in
+  *.cpp)
+    cpp_source
+    ;;
+  *.py)
+    python3 - "$file" <<'PY'
+import ast, sys
+try:
+    ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])
+except SyntaxError as e:
+    sys.exit(f"{e.filename}:{e.lineno}: {e.msg}")
+PY
+    ;;
+  *.json)
+    python3 - "$file" <<'PY'
+import json, sys
+try:
+    json.load(open(sys.argv[1], encoding="utf-8"))
+except ValueError as e:
+    sys.exit(f"{sys.argv[1]}: {e}")
+PY
+    ;;
+  *.sh)
+    shell_script
+    ;;
+  *)
+    first=
+    IFS= read -r -n 80 first <"$file" 2>/dev/null || true
+    if [[ $first =~ ^'#!'.*[/\ ](ba)?sh(\ |$) ]]; then shell_script; fi
+    if [[ $first =~ ^'#!'.*python3 ]]; then python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])' "$file"; fi
+    ;;
+esac
