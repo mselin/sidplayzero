@@ -101,6 +101,37 @@ repository. `python3 tools/check_repo.py --matrix` prints which items cover each
 The check also reads an optional `PRIVATE_TERMS` repository secret: host names and the like, one per line,
 that must never appear here. A match is reported by file and line only, never by the term.
 
+## The gates and the guards
+
+What holds a change to the rules above, for people and coding agents alike. The rules for agents are in
+[`AGENTS.md`](AGENTS.md), and the style of the source in
+[`.claude/rules/source-style.md`](.claude/rules/source-style.md).
+
+```bash
+make check-fast
+```
+
+This runs the repository's checks, the plain build's unit tests if there is a build here, and the gates whose
+analyzers are installed. A hook runs it before an agent's session stops. `make help` lists the other targets,
+and `make gates-tools` installs the analyzers.
+
+| Gate | A change may not add | Judged by | Limit |
+|---|---|---|---|
+| Duplication | A copy of code that is in `src/`, `tools/` or the tests' shared files | jscpd | 50 tokens over 5 lines, names and all |
+| Complexity | A function over the limit, or one over it already that grows | lizard for `src/`, ruff for Python | 20 for C++, 10 for Python |
+| Unused code | A function that nothing calls | cppcheck for `src/`, vulture for Python | |
+| Suppressions | A comment that switches one of these or a compiler warning off | `.gates/suppressions-approved`, which the owner keeps | |
+| Helpers | A helper file outside the agreed folders | `.gates/helper-dirs` | |
+
+The gates judge only what a change brings in, not the code that was there. CI runs them all, in the job "Gates
+and guards", which also checks that a pull request names its finding when it changes `docs/requirements.md`,
+`docs/spec.md` or `docs/keymap.tsv`, or changes the app and takes something out of its tests. It does so by
+changing `docs/findings.md`, or with a trailer on a commit for a finding that is logged already:
+
+```bash
+git commit --trailer "Finding: FIND-012"
+```
+
 ## What is where
 
 | Path | What it is |
@@ -116,5 +147,7 @@ that must never appear here. A match is reported by file and line only, never by
 | `tools/check_repo.py` | The repository's own checks |
 | `tools/make_fixtures.py` | Makes the tests' inputs: original tunes of a few bytes each, and documents in HVSC's forms |
 | `tools/device-run.sh`, `tools/device-probe.sh`, `tools/engine-bench/` | What runs on the device: the test sitting, a read-only probe of the device's facts, and a benchmark of the two engines |
+| `Makefile`, `.gates/`, `tools/gates/` | The names the checks are run by; the gates' settings and scripts |
+| `AGENTS.md`, `.claude/`, `.codex/`, `tools/hooks/`, `tools/*-guard-ci`, `tools/blast-radius` | What coding agents load, and what holds them to it; `tools/test-kit` tests it |
 | `cmake/`, `CMakePresets.json`, `packaging/` | The build, the pinned downloads, and what goes into the package |
 | `.github/` | The workflow that runs the checks, and the repository's protection rules as files GitHub can import |
