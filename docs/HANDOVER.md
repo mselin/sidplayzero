@@ -93,6 +93,7 @@ Rules for working here:
 ## Verification
 
 - Step 2, `tools/test unit` with WERROR: 2174 tests, 1915 passed, 0 not in order, the same as `main`.
+- Step 2, `tools/test simulator`: 594 tests, 498 passed, 0 not in order; `tools/test integration`: 0 not in order.
 - `tools/test unit` with WERROR on the merged tree: 2174 tests, 1915 passed, 0 not in order.
 - `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
 - On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
