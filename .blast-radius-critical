@@ -1,0 +1,22 @@
+# One regular expression per line, matched against the paths a change touches. tools/blast-radius
+# prints "high" for a change that touches any of them. The owner decides on every merge here; "high"
+# says that a pull request changes what the others are judged by. tools/test-kit checks that this list,
+# the ask rules in .claude/settings.json and the implementer's profile in .codex/config.toml agree.
+
+# The guardrails: what the agents load, the checks, and what runs them.
+^AGENTS\.md$
+^CLAUDE\.md$
+^CONTRIBUTING\.md$
+^\.claude/
+^\.codex/
+^\.gates/
+^\.github/
+^tools/
+^Makefile$
+^\.blast-radius-critical$
+
+# The oracle: the approved documents and the tests.
+^docs/requirements\.md$
+^docs/spec\.md$
+^docs/keymap\.tsv$
+^tests/

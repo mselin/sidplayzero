@@ -1,0 +1,89 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git fetch:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git grep:*)",
+      "Bash(python3 tools/check_repo.py)",
+      "Bash(python3 tools/check_repo.py --matrix)",
+      "Bash(python3 tools/check_repo.py --untested)",
+      "Bash(make check-fast)",
+      "Bash(make lint-file *)",
+      "Bash(make test)",
+      "Bash(make gates)",
+      "Bash(make check-kit)",
+      "Bash(tools/test unit)",
+      "Bash(tools/test simulator)",
+      "Bash(tools/blast-radius *)",
+      "Bash(tools/gates/run *)",
+      "Bash(tools/hotspots *)"
+    ],
+    "ask": [
+      "Edit(/AGENTS.md)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/CONTRIBUTING.md)",
+      "Edit(/.claude/**)",
+      "Edit(/.codex/**)",
+      "Edit(/.gates/**)",
+      "Edit(/.github/**)",
+      "Edit(/tools/**)",
+      "Edit(/Makefile)",
+      "Edit(/.blast-radius-critical)",
+      "Edit(/docs/requirements.md)",
+      "Edit(/docs/spec.md)",
+      "Edit(/docs/keymap.tsv)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/guard-paths.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/lint-changed.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/stop-check.sh",
+            "timeout": 300
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/tools/hooks/stop-check.sh",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

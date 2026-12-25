@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# CI backstop for the in-session path guard, tools/hooks/guard-paths.sh. Checks each commit in a range against
+# the role in its "Role:" trailer, which the role files in .claude/agents/ ask for. A commit without the
+# trailer is not judged. Keep the paths here and in guard-paths.sh the same.
+# usage: tools/path-guard-ci <base>..<head>
+set -euo pipefail
+
+range=${1:?usage: tools/path-guard-ci <base>..<head>}
+fail=0
+
+for commit in $(git rev-list --reverse "$range"); do
+  role=$(git show -s --format='%(trailers:key=Role,valueonly)' "$commit" | head -n 1 | tr -d '[:space:]')
+  # -c: for a merge, the files that are like neither parent's, so what the merge itself changed.
+  files=$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r -c "$commit")
+  case "$role" in
+    implementer)
+      bad=$(grep -E '^(tests/|docs/(requirements\.md|spec\.md|keymap\.tsv)$|tools/|\.gates/)' <<<"$files" || true)
+      # A test that passes now comes off the waiting list. Nothing goes onto it.
+      if [ "$(git show --format= --numstat "$commit" -- tests/waiting.tsv | cut -f1)" = 0 ]; then
+        bad=$(grep -vx 'tests/waiting\.tsv' <<<"$bad" || true)
+      fi
+      ;;
+    test-author) bad=$(grep -Ev '^(tests/|tools/fixture_makers/)' <<<"$files" || true) ;;
+    reviewer)    bad=$files ;;
+    *)           bad="" ;;
+  esac
+  if [ -n "$bad" ]; then
+    echo "$(git rev-parse --short "$commit") ($role) touches paths outside its role:" >&2
+    while IFS= read -r line; do echo "  $line" >&2; done <<<"$bad"
+    fail=1
+  fi
+done
+exit "$fail"

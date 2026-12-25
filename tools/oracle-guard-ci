@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# CI guard on a pull request that changes what the app is judged by, for a forge where the agent writes its
+# own commits. The oracle here is the approved documents (docs/requirements.md, docs/spec.md and its key map,
+# docs/keymap.tsv) and tests/.
+#
+# The kit's rule, "the oracle or the rest, not both", does not fit this repository: a finding is resolved in
+# the documents, the tests and the code together, in one pull request. So such a change needs its finding:
+#
+#   1. A change to the approved documents needs a finding (CONTRIBUTING.md, "Findings flow backwards").
+#   2. So does a change to the app that also takes something out of the tests: a line removed or altered, a
+#      reference image replaced, a test put on the waiting list. New tests beside new code need none, nor does
+#      a test taken off the waiting list.
+#
+# A pull request names its finding by changing docs/findings.md, or, for one that is logged already, with
+# the trailer "Finding: FIND-012" on one of its commits.
+#
+# This shows that a finding was named, not that the owner agreed to it: the owner merges, and the summary
+# this prints is there for that.
+# usage: tools/oracle-guard-ci <base>...<head>
+set -euo pipefail
+
+range=${1:?usage: tools/oracle-guard-ci <base>...<head>}
+documents='^docs/(requirements\.md|spec\.md|keymap\.tsv)$'
+app='^(src|cmake|packaging)/|^CMakeLists\.txt$|^CMakePresets\.json$|^app-builder\.json$'
+
+# A rename counts as both of its paths: moving a test away removes it from where it was.
+# Each line: lines added, lines removed (both "-" for a binary file), path.
+stat=$(git -c core.quotePath=false diff --numstat --no-renames "$range")
+files=$(cut -f3 <<<"$stat")
+changed_documents=$(grep -E "$documents" <<<"$files" || true)
+changed_app=$(grep -E "$app" <<<"$files" || true)
+changed_tests=$(grep '^tests/' <<<"$files" || true)
+new_files=$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=A "$range")
+weakened=$(awk -F'\t' -v new="$new_files" '
+  BEGIN { split(new, names, "\n"); for (i in names) is_new[names[i]] = 1 }
+  $3 == "tests/waiting.tsv" { if ($1 > 0) print "  " $3 ": a test put on the waiting list, or a line altered"; next }
+  $3 !~ /^tests\// || is_new[$3] { next }
+  $1 == "-" { print "  " $3 ": replaced"; next }
+  $2 > 0    { print "  " $3 ": " $2 " line(s) removed or altered" }' <<<"$stat")
+
+echo "Approved documents changed: $(paste -sd' ' - <<<"${changed_documents:-none}")"
+echo "Files changed in tests/: $(grep -c . <<<"$changed_tests" || true)"
+if [ -n "$weakened" ]; then printf 'Taken out of the tests:\n%s\n' "$weakened"; fi
+
+needs=""
+[ -n "$changed_documents" ] && needs="it changes the approved documents"
+if [ -n "$changed_app" ] && [ -n "$weakened" ]; then
+  needs="${needs:+$needs, and }it changes the app and takes something out of its tests"
+fi
+if [ -z "$needs" ]; then
+  echo "No finding is needed."
+  exit 0
+fi
+
+if grep -qx 'docs/findings\.md' <<<"$files"; then
+  echo "Finding: docs/findings.md is changed with it."
+  exit 0
+fi
+head=${range##*..}
+head=${head:-HEAD}
+log_range=${range/.../..}
+named=$(git log --format='%(trailers:key=Finding,valueonly)' "$log_range" | grep -oE 'FIND-[0-9]+' | sort -u || true)
+while IFS= read -r id; do
+  [ -n "$id" ] || continue
+  if git show "$head:docs/findings.md" | grep -E "^### $id " >/dev/null; then
+    echo "Finding: $id, named by a commit."
+    exit 0
+  fi
+  echo "$id is not in docs/findings.md" >&2
+done <<<"$named"
+
+{
+  echo "This pull request needs a finding: $needs."
+  echo "Log it in docs/findings.md, or, if it is there already, name it on a commit: git commit --trailer 'Finding: FIND-012'"
+} >&2
+exit 1

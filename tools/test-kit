@@ -1,0 +1,729 @@
+#!/usr/bin/env bash
+# Tests of the agent hooks and guards that are live in this repository: simulated hook payloads and
+# temporary git repositories. Adapted from the harness of the agentic-coding kit they come from
+# (https://mselin.github.io/docs/agentic-coding.zip), with this repository's paths, limits and rules.
+#
+# Needs bash, git, jq, make and python3. shellcheck and the Codex CLI are optional: with Codex
+# installed, the permission profiles are also run in its real sandbox. A gate is tested when its analyzer is
+# installed; in CI, where GATES_REQUIRED=1, a missing one fails the run.
+#
+# usage: tools/test-kit [-q]      -q prints only the failures and the total
+set -u
+
+QUIET=0; [ "${1:-}" = "-q" ] && QUIET=1
+KIT=${KIT:-$(cd "$(dirname "$0")/.." && pwd)}
+unset AGENT_ROLE CLAUDE_PROJECT_DIR STOP_CHECK_MAX GIT_DIR GIT_WORK_TREE
+# The temporary repositories take nothing from the machine's git settings (signing, hooks, templates).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+
+pass=0; fail=0
+ok()  { pass=$((pass+1)); [ "$QUIET" = 1 ] || printf '  ok   %s\n' "$1"; }
+bad() { fail=$((fail+1)); printf '  FAIL %s (wanted %s, got %s)\n' "$1" "$2" "$3"; }
+expect() { # name wanted actual
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi
+}
+holds() { # name command...: the command succeeds
+  local name=$1; shift
+  if "$@"; then ok "$name"; else bad "$name" success failure; fi
+}
+fails() { # name command...: the command fails
+  local name=$1; shift
+  if "$@"; then bad "$name" failure success; else ok "$name"; fi
+}
+quiet()   { "$@" >/dev/null 2>&1; }
+section() { [ "$QUIET" = 1 ] || echo "== $1"; }
+note()    { [ "$QUIET" = 1 ] || echo "  ($1)"; }
+has()     { [ -e "$KIT/$1" ]; }
+newrepo() { # dir: an empty repository on branch main, with an identity for commits
+  mkdir -p "$1" && cd "$1" && git init -q -b main && git config user.email t@t && git config user.name t
+}
+
+SCRIPTS=()
+for s in "$KIT"/tools/hooks/*.sh "$KIT"/tools/path-guard-ci "$KIT"/tools/oracle-guard-ci \
+         "$KIT"/tools/blast-radius "$KIT"/tools/lint-file "$KIT"/tools/test-kit "$KIT"/tools/hotspots \
+         "$KIT"/tools/gates/run "$KIT"/tools/gates/introduced; do
+  [ -f "$s" ] && SCRIPTS+=("$s")
+done
+
+section "static"
+for f in .claude/settings.json .codex/hooks.json; do
+  has "$f" || continue
+  jq empty "$KIT/$f"; expect "$f parses" 0 $?
+done
+if has .codex/config.toml; then
+  python3 -c "import tomllib,sys; d=tomllib.load(open(sys.argv[1],'rb')); assert d['default_permissions'] and set(d['permissions'])=={'test-author','implementer'}" "$KIT/.codex/config.toml"; expect "codex config.toml parses" 0 $?
+fi
+jq -e '[.permissions.ask[] | select(startswith("Bash(git"))] | length == 0' "$KIT/.claude/settings.json" >/dev/null; expect "project settings carry no git ask rules" 0 $?
+python3 - "$KIT" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+files = [*root.glob(".claude/agents/*.md"), *root.glob(".claude/rules/*.md"), *root.glob(".claude/skills/*/SKILL.md")]
+for f in files:
+    text = f.read_text(encoding="utf-8")
+    assert text.startswith("---\n") and text.count("\n---\n") >= 1, f"{f}: no frontmatter"
+    front = text[4:].split("\n---\n", 1)[0]
+    keys = {}
+    for line in front.split("\n"):
+        m = re.fullmatch(r"([A-Za-z-]+):(?: (.*))?", line)
+        assert m or re.fullmatch(r"\s+- \S.*", line), f"{f}: odd frontmatter line: {line!r}"
+        if m:
+            keys[m.group(1)] = m.group(2)
+    assert keys, f"{f}: empty frontmatter"
+    if f.parent.name == "agents":
+        assert keys.get("name") == f.stem, f"{f}: name is not the file's name"
+    if f.name == "SKILL.md":
+        assert keys.get("name") == f.parent.name, f"{f}: name is not the folder's name"
+PY
+expect "frontmatter is well formed, and names match the files" 0 $?
+for s in "${SCRIPTS[@]}"; do
+  [ -x "$s" ]; expect "$(basename "$s") is executable" 0 $?
+  bash -n "$s"; expect "bash -n $(basename "$s")" 0 $?
+done
+if command -v shellcheck >/dev/null; then
+  (cd "$KIT" && shellcheck -x "${SCRIPTS[@]}"); expect "shellcheck" 0 $?
+else
+  note "shellcheck not installed"
+fi
+python3 - "$KIT" <<'PY'
+import json, os, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+found = 0
+for name, prefix in ((".claude/settings.json", '"$CLAUDE_PROJECT_DIR"/'), (".codex/hooks.json", '"$(git rev-parse --show-toplevel)"/')):
+    if not (root / name).exists():
+        continue
+    for groups in json.loads((root / name).read_text())["hooks"].values():
+        for group in groups:
+            for hook in group["hooks"]:
+                command = hook["command"]
+                assert command.startswith(prefix), f"{name}: {command}"
+                script = root / command[len(prefix):]
+                assert script.is_file() and os.access(script, os.X_OK), f"{name}: {script} is not an executable file"
+                found += 1
+assert found, "no hooks found"
+PY
+expect "every hook command names an executable in this repository" 0 $?
+python3 - "$KIT" <<'PY'
+import json, pathlib, re, sys, tomllib
+root = pathlib.Path(sys.argv[1])
+critical = [re.compile(line) for line in (root / ".blast-radius-critical").read_text().split("\n")
+            if line.strip() and not line.lstrip().startswith("#")]
+def high(path):
+    return any(r.search(path) for r in critical)
+for rule in json.loads((root / ".claude/settings.json").read_text())["permissions"]["ask"]:
+    m = re.fullmatch(r"Edit\(/(.+)\)", rule)
+    assert m, f"ask rule is not a path from the project root: {rule}"
+    sample = m.group(1).replace("**", "x")
+    assert high(sample), f"{rule} is an ask rule, but {sample} is not in .blast-radius-critical"
+if (root / ".codex/config.toml").exists():
+    profile = tomllib.loads((root / ".codex/config.toml").read_text())["permissions"]["implementer"]
+    for path, mode in profile["filesystem"][":workspace_roots"].items():
+        assert high(path) or high(path + "/x"), f"{path} is read-only for the Codex implementer, but not in .blast-radius-critical"
+read_only = profile["filesystem"][":workspace_roots"]
+levels = [f"tests/{p.name}" for p in (root / "tests").iterdir() if p.is_dir() and p.name != "fixtures"]
+for oracle in ("docs/requirements.md", "docs/spec.md", "docs/keymap.tsv", *levels):
+    assert high(oracle) or high(oracle + "/x"), f"{oracle} is not in .blast-radius-critical"
+    assert read_only.get(oracle) == "read", f"{oracle} is not read-only for the Codex implementer"
+PY
+expect "the guardrail paths agree: ask rules, Codex profile, .blast-radius-critical" 0 $?
+
+section "guard-paths"
+for r in test-author implementer reviewer; do
+  holds "the $r role has an agent file" test -f "$KIT/.claude/agents/$r.md"
+done
+ROOT=/r/proj
+guard() { # role path [cwd]
+  local role=$1 path=$2 cwd=${3:-$ROOT} payload
+  if [ "$role" = main ]; then
+    payload=$(jq -n --arg p "$path" --arg c "$cwd" '{cwd:$c, tool_name:"Edit", tool_input:{file_path:$p}}')
+  else
+    payload=$(jq -n --arg r "$role" --arg p "$path" --arg c "$cwd" '{cwd:$c, agent_type:$r, tool_name:"Edit", tool_input:{file_path:$p}}')
+  fi
+  CLAUDE_PROJECT_DIR=${GUARD_ROOT:-$ROOT} "$KIT/tools/hooks/guard-paths.sh" <<<"$payload" 2>/dev/null
+  echo $?
+}
+expect "main may edit the oracle"                0 "$(guard main        $ROOT/docs/spec.md)"
+expect "implementer edits src"                   0 "$(guard implementer $ROOT/src/core/a.cpp)"
+expect "implementer edits another document"      0 "$(guard implementer $ROOT/docs/findings.md)"
+for p in tests/unit/a_test.cpp tests/golden/help.png docs/requirements.md docs/spec.md docs/keymap.tsv \
+         .gates/gates.conf tools/check_repo.py; do
+  expect "implementer blocked on $p"             2 "$(guard implementer "$ROOT/$p")"
+done
+expect "implementer takes a test off the waiting list" 0 "$(guard implementer $ROOT/tests/waiting.tsv)"
+expect "implementer blocked, relative path"      2 "$(guard implementer tests/unit/a_test.cpp)"
+expect "implementer blocked, dotdot path"        2 "$(guard implementer $ROOT/src/../tests/unit/a_test.cpp)"
+expect "implementer blocked outside project"     2 "$(guard implementer /etc/passwd)"
+expect "implementer blocked on sibling prefix"   2 "$(guard implementer /r/proj-evil/src/a.cpp)"
+expect "test-author writes tests"                0 "$(guard test-author $ROOT/tests/unit/a_test.cpp)"
+expect "test-author writes a fixture maker"      0 "$(guard test-author $ROOT/tools/fixture_makers/a.py)"
+expect "test-author blocked on the test runner"  2 "$(guard test-author $ROOT/tools/testing/unit.py)"
+expect "test-author blocked on src"              2 "$(guard test-author $ROOT/src/core/a.cpp)"
+expect "test-author blocked on the specification" 2 "$(guard test-author $ROOT/docs/spec.md)"
+expect "reviewer blocked everywhere"             2 "$(guard reviewer    $ROOT/README.md)"
+expect "another agent type has no lane, inside"  0 "$(guard general-purpose $ROOT/docs/spec.md)"
+expect "another agent type has no lane, outside" 0 "$(guard general-purpose /somewhere/else/notes.md)"
+# Links: the lane is where the file really is. The project itself may be reached through one.
+mkdir -p "$TMP/links/real/src" "$TMP/links/real/tests/unit" "$TMP/links/real/docs"
+ln -s ../src "$TMP/links/real/tests/code"; ln -s ../docs/spec.md "$TMP/links/real/src/x.md"; ln -s real "$TMP/links/proj"
+ln -s /tmp "$TMP/links/real/src/out"
+LINKED=$TMP/links/proj
+expect "test-author blocked, linked directory"   2 "$(GUARD_ROOT=$LINKED guard test-author "$LINKED/tests/code/a.go")"
+expect "implementer blocked, linked file"        2 "$(GUARD_ROOT=$LINKED guard implementer "$LINKED/src/x.md")"
+expect "implementer blocked, link out of the project" 2 "$(GUARD_ROOT=$LINKED guard implementer "$LINKED/src/out/a.go")"
+expect "a project reached through a link: tests" 0 "$(GUARD_ROOT=$LINKED guard test-author "$LINKED/tests/unit/new/a_test.go")"
+CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<'not json' 2>/dev/null
+expect "malformed input blocks"                  2 $?
+nb=$(jq -n '{cwd:"/r/proj", agent_type:"implementer", tool_name:"NotebookEdit", tool_input:{notebook_path:"/r/proj/tests/x.ipynb"}}')
+CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<"$nb" 2>/dev/null
+expect "notebook_path is checked"                2 $?
+NOJQ=$TMP/nojq; mkdir -p "$NOJQ"
+for t in bash cat dirname sed git env; do ln -s "$(command -v $t)" "$NOJQ/$t"; done
+PATH=$NOJQ CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<"$nb" 2>"$TMP/nojq.err"
+expect "no jq: the guard blocks"                 2 $?
+grep -q "install jq" "$TMP/nojq.err"; expect "no jq: and says what is missing" 0 $?
+
+patch() { # role, patch text -> exit code (Codex-style payload: no agent_type, role from the environment)
+  local payload; payload=$(jq -n --arg c "$2" '{cwd:"/r/proj", hook_event_name:"PreToolUse", tool_name:"apply_patch", tool_input:{command:$c}}')
+  AGENT_ROLE=$1 CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<"$payload" 2>/dev/null; echo $?
+}
+P_SRC=$'*** Begin Patch\n*** Update File: src/a.go\n@@\n-old\n+new\n*** End Patch'
+P_ORACLE=$'*** Begin Patch\n*** Update File: src/a.go\n@@\n-old\n+new\n*** Add File: tests/unit/x_test.go\n+package x\n*** End Patch'
+P_MOVE=$'*** Begin Patch\n*** Update File: src/a.go\n*** Move to: docs/spec.md\n@@\n-old\n+new\n*** End Patch'
+P_DEL=$'*** Begin Patch\n*** Delete File: tests/unit/a_test.go\n*** End Patch'
+expect "codex: implementer patches src"            0 "$(patch implementer "$P_SRC")"
+expect "codex: implementer blocked, oracle in patch" 2 "$(patch implementer "$P_ORACLE")"
+expect "codex: implementer blocked, move onto the specification" 2 "$(patch implementer "$P_MOVE")"
+expect "codex: implementer blocked, delete oracle" 2 "$(patch implementer "$P_DEL")"
+expect "codex: test-author blocked on src"         2 "$(patch test-author "$P_SRC")"
+expect "codex: test-author may add tests"          0 "$(patch test-author "$P_DEL")"
+expect "codex: reviewer blocked"                   2 "$(patch reviewer "$P_SRC")"
+arr=$(jq -n --arg c "$P_ORACLE" '{cwd:"/r/proj", tool_name:"apply_patch", tool_input:{command:["apply_patch",$c]}}')
+AGENT_ROLE=implementer CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<"$arr" 2>/dev/null
+expect "codex: array-form command is parsed"       2 $?
+G=$TMP/g; newrepo "$G"; mkdir -p sub
+nocl=$(jq -n --arg c "$P_ORACLE" --arg d "$G" '{cwd:$d, tool_name:"apply_patch", tool_input:{command:$c}}')
+AGENT_ROLE=implementer "$KIT/tools/hooks/guard-paths.sh" <<<"$nocl" 2>/dev/null
+expect "codex: root found by git without CLAUDE_PROJECT_DIR" 2 $?
+AGENT_ROLE=implementer CLAUDE_PROJECT_DIR=$ROOT "$KIT/tools/hooks/guard-paths.sh" <<<"$(jq -n '{cwd:"/r/proj", tool_name:"Edit", tool_input:{file_path:"/r/proj/docs/spec.md"}}')" 2>/dev/null
+expect "env role applies to Claude payloads too"   2 $?
+section "lint-changed"
+W=$TMP/w; mkdir -p "$W"; cd "$W" || exit 1
+# shellcheck disable=SC2016  # the $(FILE) is for make
+printf 'lint-file:\n\t@if grep -q BAD "$(FILE)"; then echo "$(FILE): BAD found"; exit 1; fi\n' > Makefile
+echo good > a.txt; echo BAD > b.txt
+lint() { CLAUDE_PROJECT_DIR=$W "$KIT/tools/hooks/lint-changed.sh" <<<"$(jq -n --arg p "$1" '{tool_input:{file_path:$p}}')" 2>"$W/err"; echo $?; }
+expect "clean file passes"        0 "$(lint "$W/a.txt")"
+expect "bad file returns exit 2"  2 "$(lint "$W/b.txt")"
+grep -q "BAD found" "$W/err"; expect "linter output reaches stderr" 0 $?
+expect "missing file is ignored"  0 "$(lint "$W/nope.txt")"
+mkdir -p "$TMP/elsewhere"; echo BAD > "$TMP/elsewhere/scratch.txt"
+expect "a file outside the project is not linted" 0 "$(lint "$TMP/elsewhere/scratch.txt")"
+# shellcheck disable=SC2016  # a file name with a dollar sign in it
+echo BAD > "$W/"'pri$e.txt'
+# shellcheck disable=SC2016
+expect "a name make would expand is not passed to it" 0 "$(lint "$W/"'pri$e.txt')"
+# shellcheck disable=SC2016
+rm "$W/"'pri$e.txt'
+two=$(jq -n --arg d "$W" '{cwd:$d, tool_name:"apply_patch", tool_input:{command:"*** Begin Patch\n*** Update File: a.txt\n@@\n*** Update File: b.txt\n@@\n*** Delete File: gone.txt\n*** End Patch"}}')
+(cd "$W" && git init -q); "$KIT/tools/hooks/lint-changed.sh" <<<"$two" 2>"$W/err2"
+expect "codex: patch with a bad file returns exit 2" 2 $?
+grep -q "b.txt: BAD found" "$W/err2" && ! grep -q "a.txt" "$W/err2"; expect "codex: only the bad file is reported" 0 $?
+
+section "lint-file"
+L=$TMP/l; mkdir -p "$L"
+printf 'x = 1\n' > "$L/good.py";            printf 'x = (\n' > "$L/bad.py"
+printf '{"a": 1}\n' > "$L/good.json";       printf '{"a": 1,}\n' > "$L/bad.json"
+printf '#!/usr/bin/env bash\necho ok\n' > "$L/good";  printf '#!/usr/bin/env bash\nif then\n' > "$L/bad"
+printf '#!/bin/sh\necho ok\n' > "$L/good.sh"; printf '#!/bin/sh\nif then\n' > "$L/bad.sh"
+printf 'anything\n' > "$L/other.txt"
+for f in good.py good.json good good.sh other.txt; do
+  holds "lint-file passes $f" quiet "$KIT/tools/lint-file" "$L/$f"
+done
+for f in bad.py bad.json bad bad.sh; do
+  fails "lint-file fails $f" quiet "$KIT/tools/lint-file" "$L/$f"
+done
+if command -v ninja >/dev/null 2>&1 && command -v c++ >/dev/null 2>&1; then
+  # A configured build of one file, in a project of its own: the compiler's options come from it.
+  N=$TMP/n; mkdir -p "$N/tools" "$N/src" "$N/build/unit"; cp "$KIT/tools/lint-file" "$N/tools/"
+  printf 'int twice(int a) { return ONE * a; }\n' > "$N/src/a.cpp"
+  # shellcheck disable=SC2016  # ninja's own variables
+  printf 'rule cc\n  command = c++ -DONE=1 -Wall -MD -MF a.d -o $out -c $in\nbuild a.o: cc %s\n' "$N/src/a.cpp" > "$N/build/unit/build.ninja"
+  holds "lint-file passes a good C++ source" quiet "$N/tools/lint-file" "$N/src/a.cpp"
+  fails "  and builds nothing" test -e "$N/build/unit/a.o"
+  echo 'int none() { int unused = 1; return 0; }' >> "$N/src/a.cpp"
+  fails "lint-file fails a warning in src/" quiet "$N/tools/lint-file" "$N/src/a.cpp"
+  rm -r "$N/build"
+  holds "lint-file passes a C++ source with no build" quiet "$N/tools/lint-file" "$N/src/a.cpp"
+else
+  note "ninja or c++ not installed: the C++ kind is skipped"
+fi
+holds "lint-file passes a file that is gone" quiet "$KIT/tools/lint-file" "$L/absent.py"
+failed=$(cd "$KIT" && git ls-files -z ':!*.cpp' | while IFS= read -r -d '' f; do tools/lint-file "$f" >/dev/null 2>&1 || printf '%s ' "$f"; done)
+expect "every tracked file but the C++ sources passes lint-file" "" "$failed"
+holds "make lint-file passes a good file" quiet make -C "$KIT" --no-print-directory lint-file FILE="$L/good.py"
+fails "make lint-file fails a bad file" quiet make -C "$KIT" --no-print-directory lint-file FILE="$L/bad.py"
+section "stop-check"
+S=$TMP/s; newrepo "$S"
+printf 'check-fast:\n\t@test ! -f broken || { echo "unit test failed: broken"; exit 1; }\n' > Makefile
+git add Makefile; git commit -qm init
+stop() { CLAUDE_PROJECT_DIR=$S STOP_CHECK_MAX=3 "$KIT/tools/hooks/stop-check.sh" <<<'{"session_id":"s1","agent_id":"a1"}' >"$S/.git/out" 2>"$S/.git/err"; echo $?; }
+expect "clean tree: stop allowed"            0 "$(stop)"
+touch broken
+expect "failing, attempt 1: blocked"         2 "$(stop)"
+grep -q "attempt 1 of 3" "$S/.git/err"; expect "attempt counter in message" 0 $?
+grep -q "unit test failed" "$S/.git/err"; expect "check output in message"   0 $?
+grep -q "Do not change a test" "$S/.git/err"; expect "the message protects the oracle" 0 $?
+holds "the count is kept inside .git" test -f "$S/.git/agent-stop-check/s1-a1"
+expect "failing, attempt 2: blocked"         2 "$(stop)"
+expect "failing, attempt 3: released"        0 "$(stop)"
+jq -e '.systemMessage | test("human review")' "$S/.git/out" >/dev/null; expect "release emits systemMessage JSON" 0 $?
+expect "counter reset after release"         2 "$(stop)"
+rm broken; touch fixed
+expect "dirty but passing: stop allowed"     0 "$(stop)"
+touch broken
+expect "counter reset after a pass"          2 "$(stop)"
+grep -q "attempt 1 of 3" "$S/.git/err"; expect "restarts at attempt 1" 0 $?
+# shellcheck disable=SC2016  # the text of a command, which must stay text
+echo 'x[$(touch '"$S"'/pwned)]' > "$S/.git/agent-stop-check/s1-a1"
+expect "a count that is not a number starts again" 2 "$(stop)"
+[ ! -e "$S/pwned" ] && grep -q "attempt 1 of 3" "$S/.git/err"; expect "and is not evaluated" 0 $?
+stop_as() { CLAUDE_PROJECT_DIR=$S "$KIT/tools/hooks/stop-check.sh" <<<"$(jq -n --arg r "$1" '{session_id:"s2", agent_id:"a2", agent_type:$r}')" >/dev/null 2>&1; echo $?; }
+expect "test-author not held by failing checks" 0 "$(stop_as test-author)"
+expect "reviewer not held by failing checks"    0 "$(stop_as reviewer)"
+expect "implementer held by failing checks"     2 "$(stop_as implementer)"
+AGENT_ROLE=test-author "$KIT/tools/hooks/stop-check.sh" <<<"$(jq -n --arg d "$S" '{session_id:"s4", cwd:$d}')" >/dev/null 2>&1
+expect "codex: env role exempts the test author, root from cwd" 0 $?
+AGENT_ROLE=implementer "$KIT/tools/hooks/stop-check.sh" <<<"$(jq -n --arg d "$S" '{session_id:"s5", cwd:$d, stop_hook_active:false}')" >/dev/null 2>&1
+expect "codex: env role holds the implementer, root from cwd" 2 $?
+NOMAKE=$TMP/nomake; mkdir -p "$NOMAKE"
+for t in bash jq git cat rm tail env dirname sed; do ln -s "$(command -v $t)" "$NOMAKE/$t"; done
+PATH=$NOMAKE CLAUDE_PROJECT_DIR=$S "$KIT/tools/hooks/stop-check.sh" <<<'{"session_id":"s3"}' >"$S/.git/out" 2>/dev/null
+expect "no make: stop allowed" 0 $?
+jq -e '.systemMessage | test("make not found")' "$S/.git/out" >/dev/null; expect "no make: says checks were skipped" 0 $?
+PATH=$NOMAKE CLAUDE_PROJECT_DIR=$S "$KIT/tools/hooks/lint-changed.sh" <<<"$(jq -n --arg p "$S/Makefile" '{tool_input:{file_path:$p}}')" 2>/dev/null
+expect "no make: lint hook is a no-op" 0 $?
+
+# An agent that commits its own work stops with a clean tree: its commits are checked until they are merged.
+C=$TMP/c; newrepo "$C"
+printf 'check-fast:\n\t@echo run >> %s\n\t@test ! -f broken\n' "$TMP/c.runs" > Makefile
+git add Makefile; git commit -qm init
+git update-ref refs/remotes/origin/main HEAD
+runs() { wc -l < "$TMP/c.runs" 2>/dev/null | tr -d ' ' || echo 0; }
+cstop() { CLAUDE_PROJECT_DIR=$C "$KIT/tools/hooks/stop-check.sh" <<<'{"session_id":"c1"}' >/dev/null 2>&1; echo $?; }
+: > "$TMP/c.runs"
+expect "clean, and on the default branch: stop allowed" 0 "$(cstop)"
+expect "and the checks did not run"                     0 "$(runs)"
+git checkout -q -b work; touch broken; git add broken; git commit -qm "broken work"
+expect "clean, but an unmerged commit fails: blocked"   2 "$(cstop)"
+git rm -q broken; git commit -qm "mended"
+expect "clean, and the unmerged commit passes: allowed" 0 "$(cstop)"
+before=$(runs)
+expect "the same commit again: allowed"                 0 "$(cstop)"
+expect "and it was not checked twice"                   "$before" "$(runs)"
+touch broken; git add broken; git commit -qm "broken again"; git update-ref refs/remotes/origin/main HEAD
+before=$(runs)
+expect "merged work is not this session's to mend"      0 "$(cstop)"
+expect "and the checks did not run for it"              "$before" "$(runs)"
+
+section "check-fast without and with a build"
+# The Makefile's own rule, with a stand-in for tools/test: a cold checkout must not start a build.
+K=$TMP/k; mkdir -p "$K/tools/gates"; cp "$KIT/Makefile" "$K/"; cp "$KIT/tools/gates/gates.mk" "$K/tools/gates/"
+# shellcheck disable=SC2016  # the stand-in's own variables
+printf '#!/bin/sh\necho "ran $1, quick=$SIDPLAYZERO_UNIT_QUICK"\n[ ! -e slow ] || sleep 5\n[ ! -e broken ]\n' > "$K/tools/test"; chmod +x "$K/tools/test"
+warm() { make -C "$K" --no-print-directory check-unit-warm "$@" >"$TMP/k.out" 2>&1; echo $?; }
+expect "no build: passes"                       0 "$(warm)"
+holds "  says what was skipped" grep -q '^SKIPPED: the unit tests' "$TMP/k.out"
+fails "  and does not start one" grep -q '^ran' "$TMP/k.out"
+mkdir -p "$K/build/unit/tests/unit"; printf '#!/bin/sh\n' > "$K/build/unit/tests/unit/spz_unit_tests"; chmod +x "$K/build/unit/tests/unit/spz_unit_tests"
+expect "a build: passes when the tests do"      0 "$(warm)"
+holds "  having run the quick form of the unit level" grep -qx 'ran unit, quick=1' "$TMP/k.out"
+touch "$K/broken"; expect "a build: fails when the tests do" 2 "$(warm)"; rm "$K/broken"
+touch "$K/slow"; expect "too much to build: stopped, and fails" 2 "$(warm UNIT_SECONDS=1)"
+holds "  and says what to do" grep -q "Run 'make test'" "$TMP/k.out"
+
+section "path-guard-ci"
+P=$TMP/p; newrepo "$P"
+mkdir -p src tests/unit docs tools; cp "$KIT/tools/path-guard-ci" tools/
+echo s > docs/spec.md; printf 'a\nb\n' > tests/waiting.tsv; git add -A; git commit -qm "spec"; base=$(git rev-parse HEAD)
+in_role() { git add -A; git commit -qm "$1" --trailer "Role: $1"; }
+judged() { tools/path-guard-ci "${1:-$base..HEAD}" 2>"$TMP/p.err"; echo $?; }
+echo t > tests/unit/a; in_role test-author
+echo c > src/a; echo a > tests/waiting.tsv; in_role implementer
+expect "honest history, a test taken off the waiting list: passes" 0 "$(judged)"
+good=$(git rev-parse HEAD)
+try() { # name wanted role path
+  git reset -q --hard "$good"; mkdir -p "$(dirname "$4")"; echo changed >> "$4"; in_role "$3"; expect "$1" "$2" "$(judged)"
+}
+try "implementer touching a test: fails"          1 implementer tests/unit/a
+holds "  the path is named" grep -q "tests/unit/a" "$TMP/p.err"
+try "implementer touching the specification: fails" 1 implementer docs/spec.md
+try "implementer touching the gates' settings: fails" 1 implementer .gates/gates.conf
+try "implementer touching the test runner: fails" 1 implementer tools/test
+try "implementer putting a test on the waiting list: fails" 1 implementer tests/waiting.tsv
+try "test-author touching src: fails"             1 test-author src/b
+try "test-author touching a fixture maker: passes" 0 test-author tools/fixture_makers/a.py
+try "a commit without a role: passes"             0 "" tests/unit/a
+git reset -q --hard "$good"; git checkout -q -b side; echo q > src/q; git add -A; git commit -qm side
+git checkout -q main; echo w > src/w; in_role implementer; before=$(git rev-parse HEAD)
+git merge -q --no-commit side >/dev/null 2>&1; in_role implementer
+expect "an implementer's plain merge: passes"     0 "$(judged)"
+git reset -q --hard "$before"; git merge -q --no-commit side >/dev/null 2>&1; echo changed > docs/spec.md; in_role implementer
+expect "a merge that changes the oracle by itself: fails" 1 "$(judged)"
+
+section "oracle-guard-ci"
+O=$TMP/o; newrepo "$O"
+mkdir -p src/core tests/unit tests/golden docs tools; cp "$KIT/tools/oracle-guard-ci" tools/
+echo s > docs/spec.md; echo r > docs/requirements.md; echo k > docs/keymap.tsv; echo c > src/core/a.cpp; seq 40 > tests/unit/a_test.cpp
+printf 'x\0y' > tests/golden/a.png; printf 'one\ntwo\n' > tests/waiting.tsv; printf '### FIND-012 Something\n' > docs/findings.md
+git add -A; git commit -qm init
+pr() { # name wanted commands trailer...: a branch from main with one commit, judged against main
+  local name=$1 wanted=$2 commands=$3; shift 3
+  git checkout -q -B pr main; eval "$commands"; git add -A; git commit -qm change "$@"
+  tools/oracle-guard-ci "main...HEAD" >"$TMP/o.out" 2>&1; expect "$name" "$wanted" $?
+}
+pr "the app alone: passes"                                0 'echo 2 >> src/core/a.cpp'
+pr "tests alone, a line altered: passes"                  0 'sed -i 1d tests/unit/a_test.cpp'
+pr "the app and new tests: passes"                        0 'echo 2 >> src/core/a.cpp; echo t > tests/unit/b_test.cpp; echo 41 >> tests/unit/a_test.cpp'
+pr "the app, and a test off the waiting list: passes"     0 'echo 2 >> src/core/a.cpp; sed -i 1d tests/waiting.tsv'
+pr "the app, and a test onto the waiting list: fails"     1 'echo 2 >> src/core/a.cpp; echo three >> tests/waiting.tsv'
+pr "the app and an altered test: fails"                   1 'echo 2 >> src/core/a.cpp; sed -i 1d tests/unit/a_test.cpp'
+holds "  the test is named" grep -q "tests/unit/a_test.cpp: 1 line" "$TMP/o.out"
+pr "the app and a replaced image: fails"                  1 "echo 2 >> src/core/a.cpp; printf 'z\\0y' > tests/golden/a.png"
+pr "the app, and a test moved out of tests/: fails"       1 'echo 2 >> src/core/a.cpp; mkdir old; git mv tests/unit/a_test.cpp old/a'
+for d in requirements.md spec.md keymap.tsv; do
+  pr "docs/$d alone: fails"                               1 "echo 2 >> docs/$d"
+done
+pr "specification, tests and app, with the finding in the change: passes" 0 'echo 2 | tee -a docs/spec.md src/core/a.cpp docs/findings.md >/dev/null; sed -i 1d tests/unit/a_test.cpp'
+pr "the same, with a trailer that names a logged finding: passes" 0 'echo 2 | tee -a docs/spec.md src/core/a.cpp >/dev/null; sed -i 1d tests/unit/a_test.cpp' --trailer "Finding: FIND-012"
+pr "a trailer that names a finding nobody logged: fails"  1 'echo 2 >> docs/spec.md' --trailer "Finding: FIND-999"
+pr "a trailer that names none: fails"                     1 'echo 2 >> docs/spec.md' --trailer "Finding: none"
+git checkout -q main; echo m >> docs/spec.md; git add -A; git commit -qm "main moves on"; git checkout -q -B pr main~1; echo 3 >> src/core/a.cpp; git add -A; git commit -qm app
+tools/oracle-guard-ci "main...HEAD" >/dev/null 2>&1; expect "what moved on main does not count" 0 $?
+tools/oracle-guard-ci "HEAD...HEAD" >/dev/null 2>&1; expect "an empty range: passes" 0 $?
+
+section "blast-radius"
+B=$TMP/b; newrepo "$B"
+mkdir -p src/auth src/ui tools; cp "$KIT/tools/blast-radius" tools/
+printf '# critical paths\n^src/auth/\n\n^\\.forgejo/\n' > .blast-radius-critical
+echo a > src/ui/a; echo b > src/auth/b; git add -A; git commit -qm init; base=$(git rev-parse HEAD)
+echo a2 > src/ui/a; git add -A; git commit -qm ui
+expect "leaf change, no reach tool: low"     low    "$(tools/blast-radius "$base..HEAD")"
+printf '#!/bin/sh\ncat >/dev/null; echo 4\n' > tools/reach; chmod +x tools/reach
+expect "reach 4: medium"                     medium "$(tools/blast-radius "$base..HEAD")"
+printf '#!/bin/sh\ncat >/dev/null; echo 20\n' > tools/reach
+expect "reach 20: high"                      high   "$(tools/blast-radius "$base..HEAD")"
+rm tools/reach
+echo b2 > src/auth/b; git add -A; git commit -qm auth
+expect "critical path: high despite no reach" high  "$(tools/blast-radius "$base..HEAD")"
+expect "empty range: low"                    low    "$(tools/blast-radius "HEAD..HEAD")"
+seq 40 > src/auth/long; git add -A; git commit -qm long; git mv src/auth/long src/ui/long; git commit -qm move
+expect "critical file moved away: high"      high   "$(tools/blast-radius "HEAD~1..HEAD")"
+# This repository's own list: what the owner merges, and what merges when green.
+R=$TMP/r; newrepo "$R"
+mkdir -p tools; cp "$KIT/tools/blast-radius" tools/; cp "$KIT/.blast-radius-critical" .
+git add -A; git commit -qm init
+radius() { # path -> the label for a change to that path alone
+  git checkout -q -B probe main; mkdir -p "$(dirname "$1")"; echo x >> "$1"; git add -A; git commit -qm probe
+  tools/blast-radius "main...HEAD"
+}
+HIGH=(AGENTS.md CONTRIBUTING.md .claude/settings.json .codex/config.toml .gates/gates.conf .github/workflows/ci.yml
+      .blast-radius-critical Makefile tools/check_repo.py docs/requirements.md docs/spec.md docs/keymap.tsv tests/unit/a_test.cpp)
+for p in "${HIGH[@]}"; do
+  expect "here: $p is high" high "$(radius "$p")"
+done
+for p in README.md docs/HANDOVER.md docs/findings.md src/core/text.cpp; do
+  expect "here: $p is low" low "$(radius "$p")"
+done
+
+GT=$TMP/gates; mkdir -p "$GT"
+export GATE_CACHE=$GT/cache
+have() { # the analyzers a section needs; without one it is skipped, and in CI that is a failure
+  local tool missing=""
+  for tool in "$@"; do command -v "$tool" >/dev/null 2>&1 || missing+=" $tool"; done
+  [ -z "$missing" ] && return 0
+  if [ -n "${GATES_REQUIRED:-}" ]; then bad "analyzers installed" "$*" "without$missing"; else note "not installed:$missing: skipped"; fi
+  return 1
+}
+# A small project with this repository's gate scripts, settings and limits: C++ in src/, Python in tools/.
+mkrepo() { # name
+  newrepo "$GT/$1" && mkdir -p tools/testing tests/unit tests/fakes src/core src/ui && cp -R "$KIT/tools/gates" tools/ && cp -R "$KIT/.gates" .
+  rm -rf tools/gates/__pycache__
+  printf '#!/usr/bin/env python3\nimport testing.common\n\ntesting.common.report()\n' > tools/test
+  printf 'def report():\n    return 0\n' > tools/testing/common.py
+  cat > src/core/clip.h <<'CPP'
+#pragma once
+#include <string>
+std::string clipped(const std::string& text, std::size_t most);
+long long money(const std::string& text);
+CPP
+  cat > src/core/clip.cpp <<'CPP'
+#include "clip.h"
+
+std::string clipped(const std::string& text, std::size_t most) {
+    std::string kept;
+    for (char each : text) {
+        if (each == '\r' || each == '\n') continue;
+        if (kept.size() >= most) break;
+        kept.push_back(each == '\t' ? ' ' : each);
+    }
+    while (!kept.empty() && kept.back() == ' ') kept.pop_back();
+    return kept.empty() ? std::string("none") : kept;
+}
+
+long long money(const std::string& text) {
+    long long whole = 0;
+    for (char each : text) {
+        if (each < '0' || each > '9') return -1;
+        whole = whole * 10 + (each - '0');
+    }
+    return whole;
+}
+CPP
+  cat > src/ui/label.cpp <<'CPP'
+#include "clip.h"
+
+int main() {
+    return static_cast<int>(clipped("a", 1).size()) + static_cast<int>(money("1"));
+}
+CPP
+}
+commit() { git add -A && git commit -qm "${1:-change}"; }
+gate() { tools/gates/run "$@" >"$GT/out" 2>&1; echo $?; }
+said() { if grep -q -- "$1" "$GT/out"; then echo yes; else echo no; fi; }
+branches() { # name count: a C++ function with that complexity
+  local i; printf 'int %s(int a) {\n' "$1"
+  for ((i = 1; i < $2; i++)); do printf '    if (a == %d) return %d;\n' "$i" "$((i * 3))"; done
+  printf '    return 0;\n}\n'
+}
+
+section "gates: static"
+holds "bash -n gates/lib.sh" bash -n "$KIT/tools/gates/lib.sh"
+holds "gates.conf is valid shell" bash -n "$KIT/.gates/gates.conf"
+holds "the duplication settings parse" jq empty "$KIT/.gates/jscpd.json"
+holds "the vulture settings parse" python3 -c "import tomllib,sys; assert tomllib.load(open(sys.argv[1],'rb'))['tool']['vulture']" "$KIT/.gates/vulture.toml"
+fails "no settings of a stack that is not used" ls "$KIT/.gates/golangci.yml" "$KIT/.gates/fallow.json" "$KIT/.gates/pmd-ruleset.xml" 2>/dev/null
+
+section "gates: duplication (jscpd)"
+if have jscpd; then
+  mkrepo dup && commit base
+  pasted() { sed -n '3,12p' src/core/clip.cpp | sed 's/clipped/shortened/' > "$1"; }
+  expect "nothing changed: passes"                     0 "$(gate dup)"
+  pasted src/ui/old_copy.cpp; commit "a copy"; echo "// note" >> src/ui/label.cpp
+  expect "clone that was already there: passes"        0 "$(gate dup)"
+  sed -i '1i // moved down by a line' src/core/clip.cpp
+  expect "clone that only moved: passes"               0 "$(gate dup)"
+  git checkout -q . ; pasted src/ui/fresh.cpp
+  expect "pasted copy: fails"                          1 "$(gate dup)"
+  expect "  names the new location"                    yes "$(said 'src/ui/fresh.cpp')"
+  expect "  names the existing location"               yes "$(said 'src/core/clip.cpp\|src/ui/old_copy.cpp')"
+  sed -i 's/^    while/    \/\/ no blanks at the end\n    while/' src/ui/fresh.cpp
+  expect "pasted copy with a comment put in: fails"    1 "$(gate dup)"
+  pasted src/ui/fresh.cpp; sed -i 's/kept/result/g; s/each/letter/g; s/most/limit/g' src/ui/fresh.cpp
+  expect "copy with every name changed: NOT caught (known limit)" 0 "$(gate dup)"
+  rm src/ui/fresh.cpp; pasted tests/unit/clip_test.cpp
+  expect "copy in a test: passes"                      0 "$(gate dup)"
+  mv tests/unit/clip_test.cpp tests/unit/clip_support.h
+  expect "copy between headers and sources: passes (jscpd compares within a kind)" 0 "$(gate dup)"
+  rm tests/unit/clip_support.h; pasted src/ui/fresh.cpp; commit "agent change"
+  expect "committed change, clean tree: fails against the parent" 1 "$(gate dup)"
+  expect "GATE_BASE at the change itself: passes"      0 "$(GATE_BASE=HEAD gate dup)"
+  expect "GATE_BASE two commits back: fails"           1 "$(GATE_BASE=HEAD~2 gate dup)"
+  expect "GATE_BASE that is not a commit: error"       64 "$(GATE_BASE=nope gate dup)"
+fi
+
+section "gates: an analyzer that fails"
+mkrepo crash && commit base && echo '// touched' >> src/core/clip.cpp
+mkdir -p "$GT/crash-bin"
+for t in ruff vulture lizard cppcheck; do printf '#!/bin/sh\necho "error: bad settings" >&2\nexit 2\n' > "$GT/crash-bin/$t"; chmod +x "$GT/crash-bin/$t"; done
+expect "complexity: failing analyzers fail the gate"   1 "$(PATH=$GT/crash-bin:$PATH gate complexity)"
+expect "  ruff's reason is given"                      yes "$(said "ruff failed")"
+expect "  and lizard's"                                yes "$(said "lizard ended with status 2")"
+expect "dead: failing analyzers fail the gate"         1 "$(PATH=$GT/crash-bin:$PATH gate dead)"
+expect "  vulture's reason is given"                   yes "$(said "vulture failed")"
+expect "  and cppcheck's"                              yes "$(said "cppcheck ended with status 2")"
+
+section "gates: complexity (lizard, ruff)"
+if have lizard ruff; then
+  mkrepo hard && branches old_hard 25 >> src/core/clip.cpp && commit base
+  expect "nothing changed: passes"                     0 "$(gate complexity)"
+  sed -i '1i // moved down by one line' src/core/clip.cpp
+  expect "function over the limit that only moved: passes" 0 "$(gate complexity)"
+  sed -i 's/^    return 0;$/    \/\/ why nothing is left\n    return 0;/' src/core/clip.cpp
+  expect "  and one with a comment put in: passes"     0 "$(gate complexity)"
+  sed -i '/a == 7)/d' src/core/clip.cpp
+  expect "  and one made simpler, still over: passes"  0 "$(gate complexity)"
+  git checkout -q .; sed -i 's/^    if (a == 7)/    if (a == 77) return 8;\n&/' src/core/clip.cpp
+  expect "function over the limit that grew: fails"    1 "$(gate complexity)"
+  # shellcheck disable=SC2016  # the marks around a name, not a command
+  expect "  names it, with the measure and the limit"  yes "$(said 'src/core/clip.cpp:[0-9]*: `old_hard` is too complex (26 > 20)')"
+  git checkout -q .; branches fresh 20 > src/ui/fresh.cpp
+  expect "new function at the limit: passes"           0 "$(gate complexity)"
+  branches fresh 21 > src/ui/fresh.cpp
+  expect "new function over the limit: fails"          1 "$(gate complexity)"
+  rm src/ui/fresh.cpp; branches old_hard 22 > src/ui/fresh.cpp
+  expect "a second one of the same name in another file: fails" 1 "$(gate complexity)"
+  expect "  and is the one named"                      yes "$(said 'src/ui/fresh.cpp:1: .* (22 > 20)')"
+  git mv src/core/clip.cpp src/core/clipped.cpp; rm src/ui/fresh.cpp
+  expect "function over the limit moved to another file: passes" 0 "$(gate complexity)"
+  sed -i 's/^    if (a == 7)/    if (a == 77) return 8;\n&/' src/core/clipped.cpp
+  expect "  and one that grew on the way: fails"       1 "$(gate complexity)"
+  git reset -q --hard; branches in_a_test 25 > tests/unit/a_test.cpp
+  expect "C++ outside src/: not judged"                0 "$(gate complexity)"
+  { echo 'def choose(a):'; for i in 1 2 3 4 5 6 7 8 9 10; do printf '    if a == %d:\n        return %d\n' "$i" "$i"; done; echo '    return 0'; } > tools/choose.py
+  expect "Python function over its limit: fails"       1 "$(gate complexity)"
+  # shellcheck disable=SC2016
+  expect "  names it"                                  yes "$(said 'tools/choose.py:1:5: C901 `choose` is too complex (11 > 10)')"
+  printf '[tool.ruff.lint]\nignore = ["C901"]\n' > pyproject.toml
+  expect "pyproject.toml that ignores the rule: still fails" 1 "$(gate complexity)"
+  rm pyproject.toml; cat tools/choose.py >> tools/test; rm tools/choose.py
+  expect "  and in tools/test, which has no .py ending: fails" 1 "$(gate complexity)"
+fi
+
+section "gates: dead code (cppcheck, vulture)"
+if have cppcheck vulture; then
+  mkrepo dead && printf 'int old_unused() { return 1; }\n' >> src/core/clip.cpp && commit base
+  expect "nothing changed: passes"                     0 "$(gate dead)"
+  sed -i '1i // moved down by one line' src/core/clip.cpp
+  expect "unused function that was already there: passes" 0 "$(gate dead)"
+  printf 'int fresh_unused() { return 2; }\n' >> src/core/clip.cpp
+  expect "new function nobody calls: fails"            1 "$(gate dead)"
+  expect "  names it"                                  yes "$(said "src/core/clip.cpp:[0-9]*: .*fresh_unused")"
+  expect "  does not name the old one"                 no "$(said "old_unused")"
+  printf 'int fresh_unused();\nint test_it() { return fresh_unused(); }\n' > tests/unit/a_test.cpp
+  expect "called from a test only: passes, and the test's own functions are not judged" 0 "$(gate dead)"
+  git checkout -q .; rm tests/unit/a_test.cpp; sed -i 's/ + static_cast<int>(money("1"))//' src/ui/label.cpp
+  expect "removed call leaves a function unused in an untouched file: fails" 1 "$(gate dead)"
+  expect "  names the untouched file"                  yes "$(said "src/core/clip.cpp:.*'money'")"
+  git checkout -q .
+  printf 'struct Shape {\n    virtual ~Shape() = default;\n    virtual int sides() = 0;\n};\nstruct Square : Shape {\n    int sides() override { return 4; }\n};\nint main() { Square one; Shape& any = one; return any.sides(); }\n' > src/ui/label.cpp
+  sed -i '/clipped/,$d' src/core/clip.cpp
+  expect "a virtual function called through its base: passes" 0 "$(gate dead)"
+  git checkout -q .; printf '\n\ndef nobody():\n    return 1\n' >> tools/testing/common.py
+  expect "Python function nobody calls: fails"         1 "$(gate dead)"
+  expect "  names it"                                  yes "$(said "tools/testing/common.py:5: unused function 'nobody'")"
+  git checkout -q .; printf 'import unittest\n\n\nclass Music(unittest.TestCase):\n    def test_a(self):\n        """TF-012 a"""\n' > tests/unit/test_a.py
+  expect "a test class of any name: passes"            0 "$(gate dead)"
+  printf '\n\ndef nobody():\n    return 1\n' >> tests/unit/test_a.py
+  expect "a function in a test file that nobody calls: fails" 1 "$(gate dead)"
+fi
+
+section "gates: suppression lock"
+mkrepo sup && commit base
+expect "no new suppression: passes"                    0 "$(gate suppressions)"
+for line in '// cppcheck-suppress unusedFunction' '// #lizard forgives' '// GENERATED CODE' '// jscpd:ignore-start' \
+            '#pragma GCC diagnostic ignored "-Wshadow"' 'int x = 1;  // NOLINT'; do
+  git checkout -q .; echo "$line" >> src/core/clip.cpp
+  expect "in C++, $line: fails"                        1 "$(gate suppressions)"
+done
+expect "  shows path and line"                         yes "$(said 'src/core/clip.cpp:22: int x = 1;')"
+echo 'src/core/clip.cpp: int x = 1;  // NOLINT' >> .gates/suppressions-approved
+expect "the same line approved by the owner: passes"   0 "$(gate suppressions)"
+git checkout -q .; echo 'import os  # noqa: F401' >> tools/testing/common.py
+expect "in the Python of tools/, # noqa: fails"        1 "$(gate suppressions)"
+git checkout -q .
+# shellcheck disable=SC2016  # Markdown code marks, not a command
+printf 'Use `# noqa` sparingly.\n' > NOTES.md
+expect "marker in a Markdown file: passes"             0 "$(gate suppressions)"
+
+section "gates: helper paths"
+mkrepo help && commit base
+echo 'int a();' > src/ui/string_utils.h
+expect "new *utils* file outside the helper directories: fails" 1 "$(gate helpers)"
+expect "  lists the allowed directories"               yes "$(said 'src/core/ tests/fakes/')"
+mv src/ui/string_utils.h src/core/string_utils.h; echo 'int b();' > tests/unit/a_support.h
+expect "new helper files in the agreed directories: passes" 0 "$(gate helpers)"
+echo 'int c();' > src/ui/pricing.h
+expect "ordinary new file: passes"                     0 "$(gate helpers)"
+
+section "gates: runner"
+if have jscpd ruff lizard vulture cppcheck; then
+  mkrepo runner && commit base
+  expect "fast on a clean change: passes"              0 "$(gate fast)"
+  pasted src/ui/fresh.cpp; branches fresh 21 >> src/ui/fresh.cpp
+  expect "fast with every analyzer: fails"             1 "$(gate fast)"
+  expect "  summary names the failed gates"            yes "$(said '^gates failed: dup complexity dead$')"
+  expect "all: fails"                                  1 "$(gate all)"
+  expect "unknown subcommand: usage error"             64 "$(gate frobnicate)"
+  printf '\n\ndef report():\n    return 1\n' > tools/more.py
+  printf 'long long money(int a) {\n    return a;\n}\n' >> src/ui/fresh.cpp
+  expect "report: always exits 0"                      0 "$(gate report)"
+  expect "  lists a new C++ function"                  yes "$(said 'shortened  *src/ui/fresh.cpp:1')"
+  expect "  points at an existing one of the same name" yes "$(said 'money .*same name at: .*src/core/clip.cpp:14')"
+  expect "  and at a Python one"                       yes "$(said 'report .*same name at: tools/testing/common.py:1')"
+  # Through the Makefile and the Stop hook, as an agent meets it.
+  cp "$KIT/Makefile" . && printf 'print("ok")\n' > tools/check_repo.py
+  mkdir -p tools/hooks && cp "$KIT"/tools/hooks/*.sh tools/hooks/
+  payload=$(jq -n --arg c "$PWD" '{cwd:$c, session_id:"gates-test", hook_event_name:"Stop"}')
+  CLAUDE_PROJECT_DIR=$PWD tools/hooks/stop-check.sh <<<"$payload" >"$GT/out" 2>&1
+  expect "Stop hook blocks on a gate failure"          2 $?
+  holds "  and hands the agent the new clone's location" grep -q 'src/ui/fresh.cpp \[' "$GT/out"
+  holds "  and the location of the code it copies"     grep -q 'src/core/clip.cpp \[' "$GT/out"
+  holds "  and says that the unit tests were left out" grep -q '^SKIPPED: the unit tests' "$GT/out"
+fi
+
+section "gates: with no analyzer"
+# The fast run takes the gates whose analyzers are installed. The full run fails one that has none.
+mkrepo live && commit base && echo '// touched' >> src/core/clip.cpp
+expect "a harmless change passes the fast run, with whatever is installed" 0 "$(gate fast)"
+bare=$GT/bare; mkdir -p "$bare"
+for t in bash sh git awk sed grep cat cut tr sort wc head tail find xargs cksum mktemp mkdir rm mv cp tar dirname paste env python3; do
+  ln -sf "$(command -v "$t")" "$bare/$t"
+done
+expect "the fast run still passes"                     0 "$(PATH=$bare gate fast)"
+expect "the full run fails"                            1 "$(PATH=$bare gate all)"
+expect "  on every gate that needs one"                yes "$(said '^gates failed: dup complexity dead$')"
+for t in jscpd ruff lizard vulture cppcheck; do
+  expect "  and says that $t is missing"               yes "$(said "$t not found")"
+done
+cd "$KIT" || exit 1
+
+section "hotspots"
+newrepo "$TMP/hot" && mkdir -p src && echo 1 > src/a && echo 1 > src/b && echo 1 > src/gone && git add -A && git commit -qm "feat: start"
+echo 2 > src/a && git add -A && git commit -qm "fix: a breaks on empty input"
+echo 3 > src/a && echo 2 > src/b && git add -A && git commit -qm "Fix a again"
+echo 3 > src/b && git add -A && git commit -qm "feat: b grows"
+git rm -q src/gone && git commit -qm "fix: drop gone"
+"$KIT/tools/hotspots" "1 year ago" 5 > "$TMP/hot.out" 2>&1; expect "hotspots runs" 0 $?
+expect "file with the most fix commits is first"   "2 3 src/a" "$(sed -n '2p' "$TMP/hot.out" | tr '\t' ' ')"
+expect "then by fix commits, then by changes"      "1 3 src/b" "$(sed -n '3p' "$TMP/hot.out" | tr '\t' ' ')"
+fails "deleted files are left out" grep -q 'src/gone' "$TMP/hot.out"
+cd "$KIT" || exit 1
+
+section "codex permission profiles in the real sandbox"
+if command -v codex >/dev/null 2>&1; then
+  # Not under /tmp: the test-author profile makes the temp directories writable.
+  X=$(mktemp -d "$HOME/.kit-test-XXXXXX"); mkdir -p "$X/home" "$X/repo"; cd "$X/repo" || exit 1
+  git init -q; mkdir -p src tests/unit tests/fixtures docs tools/fixture_makers build .cache .claude .codex .gates .github/workflows
+  echo s > docs/spec.md; echo r > docs/requirements.md; echo k > docs/keymap.tsv; echo f > docs/findings.md
+  echo t > tests/unit/a; echo w > tests/waiting.tsv; echo c > src/a; echo m > Makefile; echo a > AGENTS.md
+  echo g > .gates/gates.conf; echo w > .github/workflows/ci.yml; echo t > tools/test
+  cp "$KIT/.codex/config.toml" .codex/config.toml
+  printf '[projects."%s"]\ntrust_level = "trusted"\n' "$X/repo" > "$X/home/config.toml"
+  w() { ( eval "$2" ) 2>/dev/null && echo "$1=written" || echo "$1=blocked"; }; export -f w
+  sb() { CODEX_HOME=$X/home codex sandbox -P "$1" -C "$X/repo" -- bash -c "$2" 2>/dev/null | tr '\n' ' '; }
+  probe=$(sb :workspace 'w src "echo x > src/p"')
+  if [ "$probe" = "src=written " ]; then
+    out=$(sb implementer 'w src "echo x > src/b"; w findings "echo x > docs/findings.md"; w waiting "echo x > tests/waiting.tsv"; w fixtures "echo x > tests/fixtures/x"; w build "echo x > build/x"')
+    expect "codex sandbox: what the implementer writes" "src=written findings=written waiting=written fixtures=written build=written " "$out"
+    out=$(sb implementer 'w test "echo x > tests/unit/a"; w newtest "cp src/a tests/unit/n"; w bypython "python3 -c \"open(\\\"tests/unit/a\\\",\\\"w\\\")\""; w rmtest "rm tests/unit/a"; w spec "echo x > docs/spec.md"; w req "echo x > docs/requirements.md"; w keymap "echo x > docs/keymap.tsv"')
+    expect "codex sandbox: the oracle is read-only for it" "test=blocked newtest=blocked bypython=blocked rmtest=blocked spec=blocked req=blocked keymap=blocked " "$out"
+    out=$(sb implementer 'w makefile "echo x > Makefile"; w tools "echo x > tools/test"; w gates "echo x > .gates/gates.conf"; w workflow "echo x > .github/workflows/ci.yml"; w notes "echo x > AGENTS.md"; w dotclaude "echo x > .claude/x"; w dotcodex "echo x > .codex/x"; w dotgit "touch .git/x"')
+    expect "codex sandbox: and so are the guardrails" "makefile=blocked tools=blocked gates=blocked workflow=blocked notes=blocked dotclaude=blocked dotcodex=blocked dotgit=blocked " "$out"
+    out=$(sb test-author 'w tests "echo x > tests/unit/t"; w maker "echo x > tools/fixture_makers/a.py"; w build "echo x > build/y"; w src "echo x > src/a"; w spec "echo x > docs/spec.md"; w runner "echo x > tools/test"; w dotgit "touch .git/x"; w readsrc "cat src/a >/dev/null"')
+    expect "codex sandbox: test-author profile" "tests=written maker=written build=written src=blocked spec=blocked runner=blocked dotgit=blocked readsrc=written " "$out"
+    out=$(sb :read-only 'w src "echo x > src/a"; w tests "echo x > tests/unit/r"')
+    expect "codex sandbox: reviewer (:read-only)" "src=blocked tests=blocked " "$out"
+    (cd "$X/repo" && CODEX_HOME=$X/home codex -c 'default_permissions="implementer"' features list >/dev/null 2>&1); expect "codex: config loads with a role selected by -c" 0 $?
+    (cd "$X/repo" && CODEX_HOME=$X/home codex -c 'default_permissions="nope"' features list >/dev/null 2>&1); expect "codex: unknown profile is a config error" 1 $?
+  else
+    note "codex sandbox not usable here: skipped"
+  fi
+  cd "$KIT" || exit 1
+  rm -rf "$X"
+else
+  note "codex not installed: skipped"
+fi
+
+[ "$QUIET" = 1 ] || echo
+echo "test-kit: passed $pass, failed $fail"
+[ "$fail" = 0 ]
