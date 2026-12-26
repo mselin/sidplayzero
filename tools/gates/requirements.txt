@@ -1,5 +1,5 @@
 # The gates' Python analyzers, for `make gates-tools`. Dependabot keeps them up to date.
 cppcheck==1.5.3
 lizard==1.26.2
-ruff==0.16.9
+ruff==0.17.7
 vulture==2.16
