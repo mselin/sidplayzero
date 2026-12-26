@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # PreToolUse path guard for file-edit tools, shared by Claude Code and Codex.
 # Only the three roles below have a lane. A session with no role ("main") and any other
 # agent type, the built-in ones for instance, are left to the tool's own permission rules.

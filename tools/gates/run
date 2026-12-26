@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Duplication, complexity and dead-code gates, the suppression lock and the
 # helper-path rule. Each one fails only on what the change introduces.
 #

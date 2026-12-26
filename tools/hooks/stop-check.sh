@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Stop / SubagentStop, shared by Claude Code and Codex: an agent may not finish while the fast checks fail,
 # but only STOP_CHECK_MAX times in a row. After that it stops and a human decides.
 set -u

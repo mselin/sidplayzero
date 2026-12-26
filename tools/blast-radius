@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Label a change low|medium|high from criticality and reach.
 #   criticality: any changed path matching a regex in .blast-radius-critical is high
 #   reach:       tools/reach (optional, stack-specific) reads changed paths on stdin and

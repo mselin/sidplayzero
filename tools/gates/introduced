@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Fails when a line-oriented analyzer reports a finding at the working tree that
 # it does not report at the base commit. Findings are compared without their line
 # and column numbers, so code that only moved is not new, and a finding whose
