@@ -38,6 +38,15 @@ spz_pin(store_meta_policy
     "https://raw.githubusercontent.com/CardputerZero/packages/21ea24cfdb8d082487a4030d2551d4615d827552/.github/scripts/store_meta_policy.py"
     "748c9a2c5cb204b5e6ad1d19a44f82d61acf3e66f034ae73fc2fbe1cfdb74505")
 
+# What makes the bill of materials and looks for known vulnerabilities (tools/deps.py). For x86-64 Linux; the
+# build uses neither.
+spz_pin(syft
+    "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz"
+    "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b")
+spz_pin(grype
+    "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz"
+    "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538")
+
 # LVGL 9.5.0 (SPEC-001) is fetched with git, because its release has no archive of its own; the pin is
 # the commit its tag must point at.
 set(SPZ_LVGL_REPOSITORY "https://github.com/lvgl/lvgl.git")

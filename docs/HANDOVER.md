@@ -18,8 +18,8 @@ unchanged; and literate source, in which the `.cpp` and `.h` files are the docum
 Every step is a pull request that the owner merges. The check of each: the unit, simulator and integration
 levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait until the owner has seen step 2.
 
-1. The guardrails: the kit fitted to this repository, alone in its pull request (branch `agentic-kit`). In work.
-2. The pilot: the player, `src/core/player*.cpp` (branch `literate-player`). Written; see Verification.
+1. The guardrails: the kit fitted to this repository (branch `agentic-kit`, PR #18). The owner has said to merge it.
+2. The pilot: the player, `src/core/player*.cpp`. **Done**: PR #17 merged (`b931640`).
 3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
    the sound output.
 4. The collection: `listing`, `collection`, `index`, `search`, `browser_model`, `stil`.
@@ -28,6 +28,10 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
 9. The composition: `src/app`, then `src/app/hooks`.
+
+Beside these steps, asked for on 26 December 2026: "add grype vulnerability checks, syft sbom. And dependency
+upgrades with cool down periods" (branch `supply-chain`): `tools/deps.py`, `.grype.yaml`, the workflow
+"Dependencies", and cooldowns for Dependabot. Moving a pin is left to the owner, by a finding.
 
 ## Established
 
@@ -88,12 +92,13 @@ Rules for working here:
 
 - sidplayzero, PRs #12, #13 and #14 merged (`78cc287` on main).
 - sidplayzero, PRs #15 (`722e8f9`) and #16 (`7a43e1b`) merged.
-- sidplayzero, branch `literate-player`: step 2. One file of 1057 lines became four chapters.
+- sidplayzero, PR #17 (`b931640`), step 2. One file of 1057 lines became four chapters.
 
 ## Verification
 
 - Step 2, `tools/test unit` with WERROR: 2174 tests, 1915 passed, 0 not in order, the same as `main`.
-- Step 2, `tools/test simulator`: 594 tests, 498 passed, 0 not in order; `tools/test integration`: 0 not in order.
+- Step 2, `tools/test simulator`: 594 tests, 498 passed, 0 not in order; `tools/test integration`: 326 tests,
+  324 passed, 0 not in order, once `7z` was installed; the first run had 20 not in order for want of it.
 - `tools/test unit` with WERROR on the merged tree: 2174 tests, 1915 passed, 0 not in order.
 - `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
 - On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
@@ -116,7 +121,11 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-The owner's word on the pilot's style (step 2) and on the guardrails (step 1); then step 3.
+Step 3 of the plan, the sound. Two things wait for the owner:
+
+- whether to move miniaudio to 0.11.26, which is past its cooldown and mends stalls at the start of playback through
+  PulseAudio. SPEC-005 names the version, so it needs a finding;
+- the repository secret `PRIVATE_TERMS`, which is not set: CI's log says so, and no name is looked for.
 
 Still owed, and independent of the rewrite: the owner's second sitting with the package from
 `722e8f9`: collection moved aside, then

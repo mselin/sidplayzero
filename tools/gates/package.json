@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The gates' analyzer from npm, for `make gates-tools`. Dependabot keeps it up to date.",
+  "devDependencies": {
+    "jscpd": "5.4.4"
+  }
+}

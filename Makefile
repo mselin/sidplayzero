@@ -13,6 +13,9 @@
 #   make gates-all             every gate; one whose analyzer is missing fails
 #   make gates-report          new functions and similar ones, for a reviewer
 #   make gates-tools           install the gates' analyzers, as CI does
+#   make sbom                  the bill of materials, in dist/sbom
+#   make scan                  look for known vulnerabilities in what the app and this repository use
+#   make outdated              newer releases of what the build pins, past their cooldown or still in it
 
 # Every build treats a warning in src/ as an error, as in CI.
 export SIDPLAYZERO_WERROR ?= ON
@@ -22,7 +25,7 @@ export SIDPLAYZERO_WERROR ?= ON
 UNIT_PROGRAM := build/unit/tests/unit/spz_unit_tests
 UNIT_SECONDS := 200
 
-.PHONY: help check-fast check-full check-kit check-shell check-unit-warm gates-tools lint-file test
+.PHONY: help check-fast check-full check-kit check-shell check-unit-warm gates-tools lint-file outdated sbom scan test
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -66,11 +69,19 @@ check-full: check-fast check-shell check-kit gates-all
 # The analyzers behind the gates, at the versions they were tested with. Nothing installs them in a session:
 # CI runs this, and so can a person. The cppcheck package carries cppcheck 2.22.0.
 gates-tools:
-	pipx install ruff==0.16.9
-	pipx install vulture==2.16
-	pipx install lizard==1.26.2
-	pipx install cppcheck==1.5.3
-	npm install --global jscpd@5.4.4
+	grep '==' tools/gates/requirements.txt | xargs -n 1 pipx install
+	npm install --global "jscpd@$$(node -p 'require("./tools/gates/package.json").devDependencies.jscpd')"
+
+# What the app is built from: its bill of materials, its known vulnerabilities, and the upgrades that are due.
+# All three go to the network.
+sbom:
+	tools/deps.py sbom
+
+scan:
+	tools/deps.py scan
+
+outdated:
+	tools/deps.py outdated
 
 # FILE comes from the environment, where make puts it, and not through make's own expansion.
 lint-file:

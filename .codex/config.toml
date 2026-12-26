@@ -51,5 +51,6 @@ extends = ":workspace"
 ".gates" = "read"
 ".github" = "read"
 ".blast-radius-critical" = "read"
+".grype.yaml" = "read"
 
 # The reviewer uses the built-in ":read-only" profile.
