@@ -106,7 +106,7 @@ SPEC-072.
   one SID and under it for more. SPEC-072 decides from a measurement on the device itself, and SPEC-262 gets that measurement
   before the thresholds are fixed.
 
-**SPEC-005 Sound goes out through miniaudio.** Samples are handed to the system through miniaudio 0.11.25, a
+**SPEC-005 Sound goes out through miniaudio.** Samples are handed to the system through miniaudio 0.11.26, a
 single source file (public domain or MIT-0) built into the program. It tries the PulseAudio backend first and
 ALSA second, and loads their libraries when the program runs. The app reaches it only through the `AudioSink`
 interface of SPEC-021.

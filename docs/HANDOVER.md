@@ -56,7 +56,7 @@ Where each phase stands:
   order: 1 check passed, 1 failed as intended, 0 not in order.
 
 Findings and test state:
-- Findings: up to FIND-039. FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
+- Findings: up to FIND-041. FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
   line: present tunes, key script, the rest) are open for the owner. Open: FIND-007 (USBSID-Pico: GPL-2-only
   driver files, part `usbsid` kept out), FIND-035 (two budgets not measured) and FIND-036 (step 5's answer
   against the app's record); `docs/findings.md`, "Open".
@@ -121,10 +121,13 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 3 of the plan, the sound. Two things wait for the owner:
+Step 3 of the plan, the sound. miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
+that sound still comes out and comes back after an output is lost, before FIND-040 is closed.
 
-- whether to move miniaudio to 0.11.26, which is past its cooldown and mends stalls at the start of playback through
-  PulseAudio. SPEC-005 names the version, so it needs a finding;
+FIND-041 is a fault to mend in step 3: when the sound server stops during a tune, closing the stream hangs.
+
+Waiting for the owner:
+
 - the repository secret `PRIVATE_TERMS`, which is not set: CI's log says so, and no name is looked for.
 
 Still owed, and independent of the rewrite: the owner's second sitting with the package from
