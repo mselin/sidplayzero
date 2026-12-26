@@ -42,7 +42,7 @@ Licensed under the GNU General Public License, version 2 or (at your option) any
 (GPL-2.0-or-later). SidPlayZero uses it under version 3 of that licence, whose text is the file `LICENSE`
 beside this one. Its source is the release archive named above, built unchanged.
 
-## miniaudio 0.11.25
+## miniaudio 0.11.26
 
 The library that hands the sound to the system (<https://miniaud.io>), built into the program from its one
 header. It is offered as public domain or, as used here, under the MIT No Attribution licence:

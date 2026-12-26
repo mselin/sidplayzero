@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The real AudioSink (SPEC-005, SPEC-021): miniaudio 0.11.25, built into the program, trying PulseAudio
+// The real AudioSink (SPEC-005, SPEC-021): miniaudio 0.11.26, built into the program, trying PulseAudio
 // first and ALSA second, whose libraries it loads when the program runs. The stream is 16-bit stereo at
 // the rate asked for; if the system runs at another, the system converts (SPEC-073).
 //

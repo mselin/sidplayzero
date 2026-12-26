@@ -159,7 +159,7 @@ class Licences(PackageCase):
             "libsidplayfp 3.1.2": "libsidplayfp",
             "libresidfp 1.3.0": "libresidfp",
             "GPL-2.0-or-later": "the engine's licence, GPL-2.0-or-later, used here under GPL-3",
-            "miniaudio 0.11.25": "miniaudio",
+            "miniaudio 0.11.26": "miniaudio",
             "MIT No Attribution": "the MIT-0 licence's text",
             "DejaVu Sans": "the fonts made from DejaVu Sans",
             "Bitstream Vera": "the DejaVu fonts' licence text",

@@ -126,6 +126,32 @@ brief the project started from, so the findings below are raised against that br
   neither SPEC-101's rows nor SPEC-130's keys.
 - Status: open; it matters only when REQ-111 is taken up. The part `usbsid` stays out of every build until then
 
+### FIND-040 miniaudio 0.11.26 mends the way the app opens its sound output
+- Phase: 5, implementation (found by `tools/deps.py`, 26 December 2026)
+- Observed: SPEC-005 names miniaudio 0.11.25. Release 0.11.26, of 31 October 2026 and so past the cooldown of
+  14 days, repairs its PulseAudio side, which the app tries first: playback that stalls as it starts, an error
+  in agreeing on a format, a crash when the server gives no information about a device, and a leak when a device
+  cannot be opened. It also has the fix of CVE-2026-32837, a flaw in a WAV reader that the app's build leaves out.
+- Concerns: SPEC-005, `cmake/pins.cmake`, `packaging/THIRD-PARTY-NOTICES.md`
+- Resolution: the owner approved the upgrade on 26 December 2026. SPEC-005 names 0.11.26, and with it the pin, the
+  notices and the package's test of them. The app's use of the library is unchanged. Tried against a PulseAudio
+  server on the host beside 0.11.25: the same tone, unbroken, at 48000 and 44100 Hz, and 20 quick openings of 20. The exception for the CVE
+  is gone from `.grype.yaml`.
+- Status: open until sound has been heard on the device with it
+
+### FIND-041 Sound does not come back, and closing it hangs, when the sound server stops while a tune plays
+- Phase: 5, implementation (found while FIND-040 was tried against a real PulseAudio server, 26 December 2026)
+- Observed: with the server killed while a stream is open, `MiniaudioSink` reports no lost device, and
+  `MiniaudioSink::close()` never returns. miniaudio's own thread waits in `pa_mainloop_iterate` for a server that is
+  gone, and `ma_device_uninit` waits for that thread. 0.11.25 and 0.11.26 do the same. So if PipeWire restarts during
+  a tune, the tune stops without a word, and the next thing that closes the stream does not end. The fake sink of the
+  tests reports the loss itself, so nothing caught it.
+- Concerns: SPEC-078, `src/platform/miniaudio_sink.cpp`
+- Resolution: not settled. SPEC-078 already says what should happen; the sink has to notice the loss itself, for
+  instance because nothing is pulled any more, and give the dead stream up without waiting for it. It needs a test
+  against a real server.
+- Status: open
+
 ## Closed
 
 ### FIND-039 The self-test dropped the set-up's time when HVSC was set up from empty

@@ -22,8 +22,8 @@ spz_pin(sidplayfp
 
 # Sound output (SPEC-005). One header, public domain or MIT-0.
 spz_pin(miniaudio
-    "https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h"
-    "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89")
+    "https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h"
+    "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e")
 
 # The device's sysroot: M5Stack's BSP, release 0.0.4 (SPEC-001). 435 MB; only the package level needs it.
 spz_pin(sysroot
