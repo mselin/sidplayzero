@@ -1,0 +1,55 @@
+# Codex permission profiles for the three roles in .claude/agents/. The OS sandbox enforces them for
+# every command Codex runs, so they also hold against scripts and shell tricks.
+# Loaded only when the project is trusted. Do not pass --sandbox: that switches Codex to its older
+# sandbox settings and these profiles are ignored.
+# To work in a role: AGENT_ROLE=implementer codex -c 'default_permissions="implementer"'
+
+# Interactive sessions.
+default_permissions = ":workspace"
+
+[permissions.test-author]
+description = "Writes tests and the makers of their fixtures."
+extends = ":read-only"
+
+[permissions.test-author.filesystem]
+":tmpdir" = "write"
+":slash_tmp" = "write"
+
+# build and .cache: what tools/test builds and downloads.
+[permissions.test-author.filesystem.":workspace_roots"]
+"tests" = "write"
+"tools/fixture_makers" = "write"
+"build" = "write"
+".cache" = "write"
+
+[permissions.implementer]
+description = "Writes code. The oracle and the guardrails stay read-only."
+extends = ":workspace"
+
+# The same paths as .blast-radius-critical and the ask rules in .claude/settings.json; tools/test-kit
+# checks that the three agree. The folders of tests/ are named one by one, because Codex cannot open a file
+# inside a folder that it holds read-only: tests/waiting.tsv, which a test that passes now comes off, and
+# tests/fixtures, which tools/test writes, stay writable.
+[permissions.implementer.filesystem.":workspace_roots"]
+"tests/fakes" = "read"
+"tests/framework" = "read"
+"tests/fuzz" = "read"
+"tests/golden" = "read"
+"tests/integration" = "read"
+"tests/package" = "read"
+"tests/simulator" = "read"
+"tests/unit" = "read"
+"docs/requirements.md" = "read"
+"docs/spec.md" = "read"
+"docs/keymap.tsv" = "read"
+"tools" = "read"
+"Makefile" = "read"
+"AGENTS.md" = "read"
+"CLAUDE.md" = "read"
+"CONTRIBUTING.md" = "read"
+".claude" = "read"
+".gates" = "read"
+".github" = "read"
+".blast-radius-critical" = "read"
+
+# The reviewer uses the built-in ":read-only" profile.

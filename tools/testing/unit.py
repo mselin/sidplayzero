@@ -3,6 +3,10 @@
 
 Three builds of the same tests: plain, with AddressSanitizer and UndefinedBehaviorSanitizer, and with
 only the Must parts (SPEC-115). Then the Python tests of the framework and tools/check_repo.py.
+
+SIDPLAYZERO_UNIT_QUICK=1 in the environment runs the plain build's C++ tests and nothing else: seconds where
+the level takes minutes, for `make check-fast`. It says so, and it does not stand for the level: neither CI
+nor `make test` sets it.
 """
 
 import importlib.util
@@ -16,7 +20,7 @@ from pathlib import Path
 
 from . import sources
 from .common import (BUILD, CANARY_FAILS, FAILED, PASSED, ROOT, SKIPPED, Result, Timer, canaries_wanted,
-                     configure_and_build, needs, run, tail)
+                     configure_and_build, needs, run, say, tail)
 
 VARIANTS = [
     # folder, what it is called in reports, CMake options
@@ -166,14 +170,27 @@ def python_results(folder, canaries, env, where="", must_only=False):
         os.environ.update(old)
 
 
+def fixtures_stale():
+    """True when a maker is newer than the fixtures. The quick run writes them only then: another level may be
+    reading them in this checkout while a hook runs it."""
+    manifest = ROOT / "tests" / "fixtures" / "MANIFEST"
+    tools = ROOT / "tools"
+    makers = [tools / "make_fixtures.py", *(tools / "fixture_makers").glob("*.py")]
+    return not manifest.exists() or max(m.stat().st_mtime for m in makers) > manifest.stat().st_mtime
+
+
 def level():
     needs("cmake", "ninja", "c++", "python3", "git")
+    quick = os.environ.get("SIDPLAYZERO_UNIT_QUICK") == "1"
+    if quick:
+        say("-- the plain build's C++ tests alone (SIDPLAYZERO_UNIT_QUICK=1): not the whole unit level")
     canaries = canaries_wanted()
     known = sources.cpp_tests(["tests/unit", "tests/framework"])
     results = []
     programs = {}
-    run([sys.executable, ROOT / "tools" / "make_fixtures.py"], check=True)
-    for folder, where, options in VARIANTS:
+    if not quick or fixtures_stale():
+        run([sys.executable, ROOT / "tools" / "make_fixtures.py"], check=True)
+    for folder, where, options in VARIANTS[:1] if quick else VARIANTS:
         with Timer(f"unit tests{': ' + where if where else ''}"):
             build = configure_and_build(BUILD / folder, {"SIDPLAYZERO_BUILD_APP": "OFF",
                                                          "SIDPLAYZERO_BUILD_UNIT_TESTS": "ON", **options},
@@ -183,6 +200,8 @@ def level():
             results += doctest_results(program, where, known, canaries, must_only=folder == "unit-must")
             if folder == "unit-asan" and canaries:
                 results.append(asan_canary(program, where))
+    if quick:
+        return results
     with Timer("the framework's own tests, and the tests of the checker"):
         env = {"SPZ_UNIT_BUILD": str(BUILD / "unit")}
         results += python_results("tests/framework", canaries, env)

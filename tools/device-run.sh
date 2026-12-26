@@ -113,7 +113,8 @@ pause() {
 
 request() {  # request STEP: asks the app for a step at its next start (SPEC-260)
   mkdir -p "$STATE"
-  printf 'step = %s\n' "$1" > "$REQUEST"
+  # Renamed into place, so that nobody ever reads it half written.
+  printf 'step = %s\n' "$1" > "$REQUEST.new" && mv -f "$REQUEST.new" "$REQUEST"
 }
 
 # wait_for PATTERN SECONDS: waits until a line of the app's results matches. False when the time is up.

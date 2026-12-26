@@ -130,12 +130,91 @@ jobs:
       - name: The level notices a failing test
         run: tools/test prove package
 
+  # The agents' guardrails: the hooks and guards in tools/, the gates, and what a pull request may touch
+  # (CONTRIBUTING.md, "The gates and the guards"). The analyzers come from PyPI and npm at pinned versions, and
+  # the job has no secret.
+  guards:
+    name: Gates and guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install the gates' analyzers, and ninja for the tests of lint-file
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build
+          make gates-tools
+      - name: Lint the hooks and guards
+        run: make check-shell
+      - name: Tests of the hooks and guards
+        env:
+          GATES_REQUIRED: "1"
+        run: make check-kit
+      # A pull request is judged against the commit it branched from, a push against the commit before it.
+      - name: "Gates: no new duplication, unused code, over-complex function or suppression"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            GATE_BASE=$(git merge-base "origin/$BASE_REF" HEAD)
+            export GATE_BASE
+          fi
+          make gates-all
+      - name: New functions and similar ones, for the reviewer
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          GATE_BASE=$(git merge-base "origin/$BASE_REF" HEAD)
+          export GATE_BASE
+          {
+            echo '### Gates report'
+            echo '```'
+            make --no-print-directory gates-report
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: A change to the approved documents, or to the app and its old tests, names its finding
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          status=0
+          said=$(tools/oracle-guard-ci "origin/$BASE_REF...HEAD" 2>&1) || status=$?
+          echo "$said"
+          {
+            echo '### The oracle'
+            echo '```'
+            echo "$said"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: A commit made in a role stays in that role's lane
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: tools/path-guard-ci "origin/$BASE_REF..HEAD"
+      - name: Blast radius of the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          radius=$(tools/blast-radius "origin/$BASE_REF...HEAD")
+          echo "Blast radius: **$radius**" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$radius" = high ]; then
+            echo "::notice title=Blast radius high::This pull request touches a guardrail, an approved document or a test."
+          fi
+
   # The one check that branch protection requires, so jobs can be added or renamed
   # above without touching the repository settings.
   ok:
     name: All checks passed
     if: always()
-    needs: [repo, unit, simulator, integration, package]
+    needs: [repo, unit, simulator, integration, package, guards]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
