@@ -14,6 +14,7 @@
 ^tools/
 ^Makefile$
 ^\.blast-radius-critical$
+^\.grype\.yaml$
 
 # The oracle: the approved documents and the tests.
 ^docs/requirements\.md$

@@ -1,0 +1,15 @@
+# Known vulnerabilities the app is not exposed to, each with its reason. Read by grype, through
+# `tools/deps.py scan`. Every entry names a version, so that it lapses when the pin moves and is looked at again.
+ignore:
+  # A flaw in miniaudio's WAV reader. The app plays samples it has made itself, and the build leaves every reader
+  # out: MA_NO_DECODING in src/CMakeLists.txt.
+  - vulnerability: CVE-2026-32837
+    package:
+      name: miniaudio
+      version: 0.11.25
+  # Fixed in libsidplayfp 3.1.2 (its commit afa48cd). Debian first packaged the fix with 3.2.0, and grype knows this
+  # one only from Debian, so it takes every version before that to be affected.
+  - vulnerability: CVE-2026-111148
+    package:
+      name: libsidplayfp
+      version: 3.1.2

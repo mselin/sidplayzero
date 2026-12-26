@@ -132,6 +132,35 @@ changing `docs/findings.md`, or with a trailer on a commit for a finding that is
 git commit --trailer "Finding: FIND-012"
 ```
 
+## Dependencies
+
+Everything the build takes from outside is pinned by version and checksum in `cmake/pins.cmake`.
+`tools/deps.py` follows those pins, and the workflow "Dependencies" runs it on every pull request and every week.
+
+```bash
+make scan
+```
+
+This writes the bill of materials to `dist/sbom/`, with syft and from the pins, and has grype look for known
+vulnerabilities in it. Any that is found fails the check. One the app is not exposed to goes into `.grype.yaml`
+with its reason, for that version only. The check is not among those "All checks passed" waits for, because a
+vulnerability published today must not stop a change that has nothing to do with it.
+
+```bash
+make outdated
+```
+
+This lists newer releases. Each waits out a cooldown of 14 days before it counts as due, since most releases that
+are broken, or tampered with, are found out in that time. The weekly run keeps the list in an issue. Dependabot
+proposes the workflow actions and the gates' analyzers with the same cooldown. A release that fixes a
+vulnerability the app is exposed to does not wait.
+
+Moving a pin is done by hand. `docs/spec.md` names the versions of the engine, of miniaudio and of LVGL, so moving
+one of those is a finding, with the owner's approval.
+
+What this does not cover: the libraries the app uses from the device's own Debian, such as libcurl, which the device
+updates; and flaws in the engine that neither the national vulnerability database nor Debian lists.
+
 ## What is where
 
 | Path | What it is |

@@ -1,10 +1,31 @@
 version: 2
+# A new release waits out a cooldown before it is proposed: most that are broken, or tampered with, are found out
+# within days. Dependabot's security updates do not wait. What cmake/pins.cmake pins is followed by
+# tools/deps.py, with a cooldown of its own.
 updates:
-  # Keeps the pinned action commits in the workflows up to date.
+  # The pinned action commits in the workflows.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 14
     groups:
       actions:
         patterns: ["*"]
+  # The gates' analyzers.
+  - package-ecosystem: pip
+    directory: /tools/gates
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      analyzers:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /tools/gates
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
