@@ -139,6 +139,8 @@ brief the project started from, so the findings below are raised against that br
   is gone from `.grype.yaml`.
 - Status: open until sound has been heard on the device with it
 
+## Closed
+
 ### FIND-041 Sound does not come back, and closing it hangs, when the sound server stops while a tune plays
 - Phase: 5, implementation (found while FIND-040 was tried against a real PulseAudio server, 26 December 2026)
 - Observed: with the server killed while a stream is open, `MiniaudioSink` reports no lost device, and
@@ -147,12 +149,12 @@ brief the project started from, so the findings below are raised against that br
   a tune, the tune stops without a word, and the next thing that closes the stream does not end. The fake sink of the
   tests reports the loss itself, so nothing caught it.
 - Concerns: SPEC-078, `src/platform/miniaudio_sink.cpp`
-- Resolution: not settled. SPEC-078 already says what should happen; the sink has to notice the loss itself, for
-  instance because nothing is pulled any more, and give the dead stream up without waiting for it. It needs a test
-  against a real server.
-- Status: open
-
-## Closed
+- Resolution: `MiniaudioSink` listens to the state of the PulseAudio stream, and reports the device lost when the
+  server is; it stops the stream before it closes it, which wakes the thread that slept; and each stream has a
+  connection of its own to the server, because the one kept from before was dead too: after a restart while nothing
+  played, the next tune was silent. SPEC-078's rule is unchanged, and its oracle names the new test,
+  `tests/integration/test_sound_server.py`, which kills a real PulseAudio server and failed in all three cases before.
+- Status: closed. The owner asked for the fix on 26 December 2026
 
 ### FIND-039 The self-test dropped the set-up's time when HVSC was set up from empty
 - Phase: 5, implementation (found from the owner's screenshots of a set-up from empty, 28 November 2026)

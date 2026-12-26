@@ -741,9 +741,10 @@ and raises the notice `MSG_NO_SOUND`; Play/Pause then tries to open the sink aga
   answers keys; when it accepts, play works; with the fake sink dropping the device for 300 ms mid-tune, the
   frames received are complete and in order and the player is Playing; dropping it for good leaves the
   player Paused with that notice, and Play/Pause after the fake accepts again carries on from the same
-  sample. On the device, plugging and unplugging headphones twice leaves the tune playing with a gap
-  under 1 s‡.
-- Level: host-unit, simulator, device
+  sample. With a real PulseAudio server that is killed during a tune, the tune carries on if the server
+  starts again and the output is given up if it does not, and the output closes either way. On the device,
+  plugging and unplugging headphones twice leaves the tune playing with a gap under 1 s‡.
+- Level: host-unit, simulator, host-integration, device
 
 **SPEC-079 When it cannot keep up.** If the underrun counter rises in three‡ separate seconds within ten
 seconds, the player acts, once for each tune loaded:

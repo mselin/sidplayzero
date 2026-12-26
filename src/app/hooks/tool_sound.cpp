@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // spz_tool (tool.h): the commands of sound: `audio-guard` (SPEC-022), which proves the guard of the audio
-// callback, and `load-tunes` (SPEC-203), which gives tunes to the real engine through the software backend.
+// callback, `load-tunes` (SPEC-203), which gives tunes to the real engine through the software backend, and
+// `sound-out` (SPEC-078), which plays through the system's real sound server and tells what becomes of it.
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/hooks/tool.h"
@@ -208,6 +211,75 @@ int load_tunes(const std::vector<std::string>& args) {
     }
     say("engine_sanitizer", platform::engine_sanitizer());
     say("done", std::to_string(done));
+    return 0;
+}
+
+// --- sound-out (SPEC-078) ---------------------------------------------------------------------------------
+
+namespace {
+
+// Says each thing that happens to the output, as it happens: whoever runs the tool is waiting for the line.
+class OutputNews : public SoundBackendListener {
+public:
+    void song_ended() override {}
+    void device_lost() override { tell("lost"); }
+    void device_back() override { tell("back"); }
+    void device_gone() override { tell("gone"); }
+    void failed(const std::string& reason) override { tell("failed " + reason); }
+
+    static void tell(const std::string& what) {
+        say("output", what);
+        std::fflush(stdout);
+    }
+};
+
+}  // namespace
+
+// Plays a sound without end through the real sink, and obeys the lines of its standard input:
+//   play        loads the sound and starts it: "output = playing NAME", with the backend's name, or "failed"
+//   stop        stops it, which leaves the stream open: "output = stopped"
+//   position    "position = N", the samples played so far
+// It ends when the input does: it closes the output, says "output = closed" and ends with status 0.
+int sound_out(const std::vector<std::string>& args) {
+    if (!args.empty()) return usage("sound-out");
+    RampEngine engine;
+    platform::MiniaudioSink sink;
+    platform::RealClock clock;
+    app::UiQueue ui;
+    OutputNews news;
+    {
+        platform::SoftwareSound sound(&engine, &sink, &clock, &ui);
+        SoundBackend* backend = sound.backend();
+        backend->set_listener(&news);
+        sound.start_render_thread();
+
+        // The input is read on a thread of its own, and obeyed on this one, the UI thread.
+        std::atomic<bool> ended{false};
+        const auto obey = [&](const std::string& line) {
+            std::string why;
+            if (line == "play") {
+                const bool loaded = backend->load({}, 1, EngineSettings(), &why);
+                if (loaded) backend->start();
+                OutputNews::tell(loaded ? "playing " + sink.backend_name() : "failed " + why);
+            } else if (line == "stop") {
+                backend->stop();
+                OutputNews::tell("stopped");
+            } else if (line == "position") {
+                say("position", std::to_string(backend->position()));
+                std::fflush(stdout);
+            }
+        };
+        std::thread reader([&] {
+            for (std::string line; std::getline(std::cin, line);) ui.post([&obey, line] { obey(line); });
+            ended.store(true);
+        });
+        run_ui(&ui, &clock, [&] { return ended.load(); });
+        ui.run_all();
+        reader.join();
+        sound.stop_render_thread();
+    }
+    sink.close();
+    OutputNews::tell("closed");
     return 0;
 }
 

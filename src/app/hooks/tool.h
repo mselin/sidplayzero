@@ -73,5 +73,6 @@ int complete_download(const std::vector<std::string>& args);
 int update(const std::vector<std::string>& args);
 int audio_guard(const std::vector<std::string>& args);         // tool_sound.cpp
 int load_tunes(const std::vector<std::string>& args);
+int sound_out(const std::vector<std::string>& args);
 
 }  // namespace spz::tool

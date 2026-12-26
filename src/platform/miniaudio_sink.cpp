@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/miniaudio_sink.h"
 
+#include <dlfcn.h>
+
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -12,8 +14,7 @@ namespace spz::platform {
 
 struct MiniaudioSink::Impl {
     Output output;
-    ma_context context;
-    bool context_ready = false;
+    ma_context context;     // the connection to the sound server; it lives as long as the stream
     ma_device device;
     bool device_open = false;
     Pull pull;
@@ -33,17 +34,43 @@ struct MiniaudioSink::Impl {
         if (self == nullptr || self->closing.load()) return;
         const bool gone = notification->type == ma_device_notification_type_stopped ||
                           notification->type == ma_device_notification_type_rerouted;
-        if (!gone || self->lost_reported.exchange(true)) return;
+        if (gone) self->report_lost();
+    }
+
+    // Tells of the loss, once for each stream.
+    void report_lost() {
+        if (lost_reported.exchange(true)) return;
         std::function<void()> fn;
         {
-            std::lock_guard<std::mutex> lock(self->lost_mutex);
-            fn = self->lost;
+            std::lock_guard<std::mutex> lock(lost_mutex);
+            fn = lost;
         }
         if (fn) fn();
     }
 
+    // miniaudio does not notice that the PulseAudio server is gone: its thread sleeps until the server asks
+    // for more sound, which never happens. libpulse does notice, and says so by the state of the stream. It
+    // says it on that same thread, so this is set before the stream starts, while the thread is idle.
+    void watch_pulse_stream() {
+        using StateChanged = void (*)(void* stream, void* self);
+        using SetStateCallback = void (*)(void* stream, StateChanged fn, void* self);
+        if (context.backend != ma_backend_pulseaudio) return;
+        const auto set_callback =
+            reinterpret_cast<SetStateCallback>(dlsym(context.pulse.pulseSO, "pa_stream_set_state_callback"));
+        if (set_callback != nullptr) set_callback(device.pulse.pStreamPlayback, &Impl::pulse_stream_changed, this);
+    }
+
+    static void pulse_stream_changed(void* stream, void* user) {
+        constexpr int kFailed = 3;       // PA_STREAM_FAILED
+        constexpr int kTerminated = 4;   // PA_STREAM_TERMINATED
+        auto* self = static_cast<Impl*>(user);
+        if (self->closing.load()) return;
+        const auto state_of = reinterpret_cast<int (*)(const void*)>(self->context.pulse.pa_stream_get_state);
+        const int state = state_of(stream);
+        if (state == kFailed || state == kTerminated) self->report_lost();
+    }
+
     bool start_context() {
-        if (context_ready) return true;
         ma_context_config config = ma_context_config_init();
         config.pulse.pApplicationName = "SidPlayZero";
         ma_result result;
@@ -54,17 +81,13 @@ struct MiniaudioSink::Impl {
             const ma_backend backends[] = {ma_backend_pulseaudio, ma_backend_alsa};
             result = ma_context_init(backends, 2, &config, &context);
         }
-        context_ready = result == MA_SUCCESS;
-        return context_ready;
+        return result == MA_SUCCESS;
     }
 };
 
 MiniaudioSink::MiniaudioSink(Output output) : impl_(new Impl) { impl_->output = output; }
 
-MiniaudioSink::~MiniaudioSink() {
-    close();
-    if (impl_->context_ready) ma_context_uninit(&impl_->context);
-}
+MiniaudioSink::~MiniaudioSink() { close(); }
 
 bool MiniaudioSink::open(unsigned sample_rate, Pull pull) {
     close();
@@ -82,8 +105,12 @@ bool MiniaudioSink::open(unsigned sample_rate, Pull pull) {
     config.pUserData = &d;
     config.noPreSilencedOutputBuffer = MA_TRUE;   // the pull fills every frame it is asked for
     config.noClip = MA_TRUE;
-    if (ma_device_init(&d.context, &config, &d.device) != MA_SUCCESS) return false;
+    if (ma_device_init(&d.context, &config, &d.device) != MA_SUCCESS) {
+        ma_context_uninit(&d.context);
+        return false;
+    }
     d.device_open = true;
+    d.watch_pulse_stream();
     if (ma_device_start(&d.device) != MA_SUCCESS) {
         close();
         return false;
@@ -95,7 +122,11 @@ void MiniaudioSink::close() {
     Impl& d = *impl_;
     if (!d.device_open) return;
     d.closing.store(true);
+    // Stopping wakes miniaudio's thread, which ma_device_uninit() alone does not: it would wait for that thread
+    // for ever if the server that should wake it is gone (FIND-041).
+    ma_device_stop(&d.device);
     ma_device_uninit(&d.device);
+    ma_context_uninit(&d.context);
     d.device_open = false;
 }
 

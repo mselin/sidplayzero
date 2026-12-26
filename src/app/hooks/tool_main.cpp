@@ -17,10 +17,11 @@
 //   spz_tool input-setup DEVICES                                                           test_keys.py, SPEC-110
 //   spz_tool audio-guard clean | allocate | lock                                      test_structure.py, SPEC-022
 //   spz_tool load-tunes [--cut] [--unchecked] FILE...                                 test_bad_tunes.py, SPEC-203
+//   spz_tool sound-out                                                                test_sound_server.py, SPEC-078
 //   spz_tool kept-files                                                                    test_keep.py, SPEC-133
 //
 // This file has the tool's frame and its small commands; setup, complete-download and update are in tool_hvsc.cpp,
-// audio-guard and load-tunes in tool_sound.cpp, and what they share is declared in tool.h.
+// audio-guard, load-tunes and sound-out in tool_sound.cpp, and what they share is declared in tool.h.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -431,6 +432,7 @@ int dispatch(const std::string& command, const std::vector<std::string>& args) {
     if (command == "input-setup") return input_setup(args);
     if (command == "audio-guard") return audio_guard(args);
     if (command == "load-tunes") return load_tunes(args);
+    if (command == "sound-out") return sound_out(args);
     if (command == "kept-files") return kept_files(args);
     return -1;
 }
