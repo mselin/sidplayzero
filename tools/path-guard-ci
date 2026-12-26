@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # CI backstop for the in-session path guard, tools/hooks/guard-paths.sh. Checks each commit in a range against
 # the role in its "Role:" trailer, which the role files in .claude/agents/ ask for. A commit without the
 # trailer is not judged. Keep the paths here and in guard-paths.sh the same.

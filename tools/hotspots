@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Where fixes and changes cluster: files ranked by the number of fix commits
 # that touched them, then by all commits. Input for the retro, not a gate.
 # usage: tools/hotspots [since] [top]      e.g. tools/hotspots "3 months ago" 15

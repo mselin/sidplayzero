@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Shared by the gate scripts. Every gate judges what a change introduces, so
 # they all need the same answer to "changed since what?".
 

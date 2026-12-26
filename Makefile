@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # What a session, a hook and CI run, by one name each. The checks themselves are defined in tools/test and
 # tools/check_repo.py (CONTRIBUTING.md, "The tests"): this file only calls them.
 #

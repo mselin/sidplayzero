@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # CI guard on a pull request that changes what the app is judged by, for a forge where the agent writes its
 # own commits. The oracle here is the approved documents (docs/requirements.md, docs/spec.md and its key map,
 # docs/keymap.tsv) and tests/.

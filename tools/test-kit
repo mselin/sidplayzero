@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Tests of the agent hooks and guards that are live in this repository: simulated hook payloads and
 # temporary git repositories. Adapted from the harness of the agentic-coding kit they come from
 # (https://mselin.github.io/docs/agentic-coding.zip), with this repository's paths, limits and rules.

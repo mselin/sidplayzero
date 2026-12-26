@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # PostToolUse for file-edit tools: lint what was just changed.
 # Exit 2 cannot undo the edit; it returns the linter output to the agent.
 set -u

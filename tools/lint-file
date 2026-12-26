@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # The quick check for one file, by its kind: `make lint-file FILE=path`, which a hook runs after each edit.
 # Only checks that need nothing downloaded and nothing built. A kind with no check here passes, and so does a
 # C++ source where no build has been configured yet: the compiler's options come from the build.

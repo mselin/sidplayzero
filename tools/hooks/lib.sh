@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Shared by the hook scripts. Works under Claude Code and Codex.
 # Reads the hook's JSON from stdin once, into HOOK_INPUT.
 
