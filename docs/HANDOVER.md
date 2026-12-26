@@ -124,7 +124,7 @@ Things tried earlier in this project, so that nobody tries them again:
 Step 3 of the plan, the sound. miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
 that sound still comes out and comes back after an output is lost, before FIND-040 is closed.
 
-FIND-041 is a fault to mend in step 3: when the sound server stops during a tune, closing the stream hangs.
+FIND-041, the hang when the sound server stops, is mended (branch `sound-server-lost`).
 
 Waiting for the owner:
 
