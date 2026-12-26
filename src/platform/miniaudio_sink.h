@@ -4,8 +4,9 @@
 // the rate asked for; if the system runs at another, the system converts (SPEC-073).
 //
 // The pull function is called on miniaudio's own thread, the audio thread of SPEC-022, inside the guard
-// of platform/audio_guard.h. A device that stops by itself, or is rerouted, while the stream is open is
-// reported to the function given to on_device_lost(), from that thread (SPEC-078).
+// of platform/audio_guard.h. A device that stops by itself, is rerouted, or loses its sound server while the
+// stream is open is reported to the function given to on_device_lost(), from that thread (SPEC-078). Each
+// stream has a connection of its own to the server, so a server that was started anew is found.
 #pragma once
 
 #include <memory>

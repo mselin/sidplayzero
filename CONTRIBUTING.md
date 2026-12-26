@@ -64,7 +64,7 @@ package and says what to copy to a CardputerZero and what to run there.
 |---|---|---|
 | unit | `core` against fakes, in three builds; the framework's own tests; the repository's checks | Nothing more |
 | simulator | The program drawing its screens with no display, driven by scripts | `libsdl2-dev`, `xvfb` |
-| integration | The pinned engine and reference player, the real program, a local server, a real `7z`, ThreadSanitizer | `libsdl2-dev`, `xvfb`, `7zip`, `pkg-config`, `curl`, `openssl` |
+| integration | The pinned engine and reference player, the real program, a local server, a real `7z`, a real sound server, ThreadSanitizer | `libsdl2-dev`, `xvfb`, `7zip`, `pulseaudio`, `pkg-config`, `curl`, `openssl` |
 | fuzz | The fuzz targets, 15 s each, the engine's among them | `clang`, `libclang-rt-dev` |
 | package | The `.deb` for the device and every check on it, with an install in an emulated Debian arm64 container | `g++-aarch64-linux-gnu`, `qemu-user-static` (`qemu-user-binfmt` on newer releases), `docker`, `pkg-config`, `make`, `curl` |
 

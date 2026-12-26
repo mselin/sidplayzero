@@ -89,7 +89,7 @@ jobs:
       - name: Install what the levels need
         run: >
           sudo apt-get update -q && sudo apt-get install -y -q
-          ninja-build libsdl2-dev xvfb 7zip pkg-config clang libclang-rt-dev libcurl4-openssl-dev
+          ninja-build libsdl2-dev xvfb 7zip pulseaudio pulseaudio-utils pkg-config clang libclang-rt-dev libcurl4-openssl-dev
       - name: Let the sanitizers map their memory
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Pinned downloads
