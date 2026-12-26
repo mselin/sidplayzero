@@ -18,10 +18,12 @@ unchanged; and literate source, in which the `.cpp` and `.h` files are the docum
 Every step is a pull request that the owner merges. The check of each: the unit, simulator and integration
 levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait until the owner has seen step 2.
 
-1. The guardrails: the kit fitted to this repository (branch `agentic-kit`, PR #18). The owner has said to merge it.
+1. The guardrails: the kit fitted to this repository. **Done**: PR #18 merged (`ff92352`).
 2. The pilot: the player, `src/core/player*.cpp`. **Done**: PR #17 merged (`b931640`).
 3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
-   the sound output.
+   the sound output. In work: `software_backend` is written, three chapters in one file
+   (branch `literate-sound`; `tests/unit/test_play_structure.py` names its files, so it is not split); the rest of
+   the step follows in a pull request of its own.
 4. The collection: `listing`, `collection`, `index`, `search`, `browser_model`, `stil`.
 5. Getting HVSC: `fetcher`, `hvsc_setup`, `complete_download`, `download_resume`, `releases`, `job`, `curl_http`.
 6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
@@ -30,7 +32,7 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
 9. The composition: `src/app`, then `src/app/hooks`.
 
 Beside these steps, asked for on 26 December 2026: "add grype vulnerability checks, syft sbom. And dependency
-upgrades with cool down periods" (branch `supply-chain`): `tools/deps.py`, `.grype.yaml`, the workflow
+upgrades with cool down periods" (PR #19, merged as `ccb673d`; the list of upgrades is issue #21): `tools/deps.py`, `.grype.yaml`, the workflow
 "Dependencies", and cooldowns for Dependabot. Moving a pin is left to the owner, by a finding.
 
 ## Established
@@ -124,7 +126,7 @@ Things tried earlier in this project, so that nobody tries them again:
 Step 3 of the plan, the sound. miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
 that sound still comes out and comes back after an output is lost, before FIND-040 is closed.
 
-FIND-041, the hang when the sound server stops, is mended (branch `sound-server-lost`).
+FIND-041, the hang when the sound server stops, is mended (PR #23, `025ca9d`).
 
 Waiting for the owner:
 
