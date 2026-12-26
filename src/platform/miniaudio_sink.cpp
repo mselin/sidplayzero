@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Sound through miniaudio (SPEC-005), and noticing when it is gone (SPEC-078, FIND-041).
+//
+// A stream can end from the other side at any time, and the sink has two duties then: to say so once, and to be able
+// to close what is left without waiting for anybody. miniaudio does neither by itself when a PulseAudio server goes
+// away, so both are seen to here.
+//
+// Nothing outlives a stream: the connection to the server is made by open() and ended by close(). Keeping it would
+// save a few milliseconds for each stream, and would leave the app with a dead connection after the server was
+// started anew.
 #include "platform/miniaudio_sink.h"
 
 #include <dlfcn.h>
