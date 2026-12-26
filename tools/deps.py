@@ -125,7 +125,9 @@ def tool(name):
 
 
 def run_tool(name, *arguments):
-    done = subprocess.run([str(tool(name)), *map(str, arguments)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    # Neither is to look for a newer version of itself: cmake/pins.cmake says which one runs.
+    env = {**os.environ, f"{name.upper()}_CHECK_FOR_APP_UPDATE": "false"}
+    done = subprocess.run([str(tool(name)), *map(str, arguments)], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         raise RuntimeError(f"{name} ended with status {done.returncode}")
     return done.stdout
