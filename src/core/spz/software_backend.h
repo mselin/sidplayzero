@@ -50,8 +50,9 @@ public:
     // Loads the subtune into the engine and opens the sink at settings.sample_rate if no stream is open
     // at that rate (SPEC-073). What is in the buffer is thrown away. The engine's load and the sink's open
     // are done without the lock that the other operations and the render loop take: while it loads, those
-    // answer at once, as for nothing loaded. A stop() or another load() meanwhile wins, and this one fails. Fails with "MSG_NO_SOUND" if the
-    // sink cannot be opened (SPEC-078), and with the engine's reason if the engine refuses the tune.
+    // answer at once, as for nothing loaded. A stop() or another load() meanwhile wins, and this one fails.
+    // Fails with "MSG_NO_SOUND" if the sink cannot be opened (SPEC-078), and with the engine's reason if the
+    // engine refuses the tune.
     bool load(const std::vector<std::uint8_t>& tune, int subtune, const EngineSettings& settings,
               std::string* why) override;
     void start() override;      // the sink gets silence until kStartFrames are buffered, then the first sample
@@ -94,31 +95,50 @@ public:
     std::size_t buffered() const;
 
 private:
-    // The audio callback (SPEC-070): copies from the ring buffer, fills the rest with silence, and counts.
-    // It takes no lock, allocates nothing and does not wait.
-    void pull(std::int16_t* out, std::size_t frames);
-    // Stops the callback from touching the buffer, and waits until a callback under way has returned.
-    void quiet_callback();
-    // Lets the callback play again if everything says it may.
-    void update_active();
-    // The stream. Each is called with sink_mutex_ held and mutex_ not held, and changes the state under mutex_.
-    // open_stream() opens at `rate`, closing what was open; false if no device opens.
-    bool open_stream(unsigned rate);
-    void close_stream();
+    // "Under mutex_" below means that the caller holds it. The three parts are the chapters of
+    // software_backend.cpp, which also says how the threads and the locks fit together.
+
+    // Chapter one: loading, and going away.
+    std::uint64_t begin_load();                 // the load's ticket
+    void take_loaded_tune();                    // under mutex_
     // Runs `fn` on the worker, or here if there is none; never once the backend has gone.
     void on_worker(std::function<void()> fn);
     // `fn`, run only while the backend lives; the destructor waits for one that runs on another thread.
     std::function<void()> guarded(std::function<void()> fn);
-    // Throws away what is in the buffer. The callback must be quiet.
-    void clear_buffer();
-    std::uint64_t left_to_render() const;      // frames of the subtune not rendered yet
-    void apply_controls();                      // mutes and filters, to the engine, on the render thread
-    // SPEC-078: the device was lost; and the attempts to open it again, on the UI thread.
-    void device_was_lost();
-    void try_reopen();
-    void reopen_failed();
     // Gives an event to the listener as a job on the UI thread.
     void post(void (SoundBackendListener::*event)());
+
+    // Chapter two: the way of a sample.
+    void apply_controls();                      // mutes and filters, to the engine; under mutex_, on the render thread
+    void pass_over(std::size_t chunk);          // under mutex_
+    std::size_t render_into_ring(std::size_t most);     // under mutex_; the frames rendered
+    std::uint64_t left_to_render() const;       // frames of the subtune not rendered yet; under mutex_
+    void tell_end_once_played();                // under mutex_
+    // The audio callback (SPEC-070): copies from the ring buffer, fills the rest with silence, and counts.
+    // It takes no lock, allocates nothing and does not wait.
+    void pull(std::int16_t* out, std::size_t frames);
+    bool play_from_ring(std::int16_t* out, std::size_t frames);
+    // Stops the callback from touching the buffer, and waits until a callback under way has returned.
+    void quiet_callback();
+    // Lets the callback play again if everything says it may. Under mutex_.
+    void update_active();
+    // Throws away what is in the buffer. The callback must be quiet.
+    void clear_buffer();
+
+    // Chapter three: the device. These three are called with sink_mutex_ held and mutex_ not.
+    bool open_stream(unsigned rate);            // closes what was open; false if no device opens
+    void close_stream();
+    bool open_sink(unsigned rate);
+    // These take both locks themselves, as they need them.
+    bool ready_stream(std::uint64_t ticket, unsigned rate);
+    void open_to_resume(unsigned rate);
+    bool give_up_stream();                      // under mutex_; true if one was open, which the caller then closes
+    void note_stream_open(unsigned rate);       // under mutex_
+    // SPEC-078: the device was lost; and the attempts to open it again, on the UI thread and the worker.
+    void device_was_lost();
+    void try_reopen();
+    bool reopen_once(unsigned rate);
+    void reopen_failed();
 
     Engine* engine_ = nullptr;
     AudioSink* sink_ = nullptr;
