@@ -78,19 +78,14 @@ struct RealEngine::Impl {
     std::atomic<int> chip_count{1};
     std::atomic<std::uint8_t> regs[kMaxChips][Engine::kRegisters];
 
-    Impl() {
-        for (int chip = 0; chip < kMaxChips; ++chip) {
-            for (int voice = 0; voice < kVoices; ++voice) muted[chip][voice].store(false);
-            filter[chip].store(true);
-            for (int r = 0; r < Engine::kRegisters; ++r) regs[chip][r].store(0);
-        }
-    }
+    Impl() { forget_controls(); }
 
     // Loading.
     std::string set_up(const std::vector<std::uint8_t>& file, int subtune, const EngineSettings& settings);
     void take_roms(const EngineSettings& settings);
     SidConfig configuration(const EngineSettings& settings) const;
-    void switch_everything_on();
+    void forget_controls();         // what was asked for and what was seen, as before any tune
+    void switch_everything_on();    // that, and the same in the library
     void drop_player();
 
     // Rendering.
@@ -222,14 +217,18 @@ SidConfig RealEngine::Impl::configuration(const EngineSettings& settings) const 
     return config;
 }
 
-// A new tune has no voice muted and every filter on (SPEC-074). The mixer is made between the two, as the program
-// makes it: it is what the voices are muted in.
-void RealEngine::Impl::switch_everything_on() {
+void RealEngine::Impl::forget_controls() {
     for (int chip = 0; chip < kMaxChips; ++chip) {
         for (int voice = 0; voice < kVoices; ++voice) muted[chip][voice].store(false);
         filter[chip].store(true);
         for (int r = 0; r < Engine::kRegisters; ++r) regs[chip][r].store(0);
     }
+}
+
+// A new tune has no voice muted and every filter on (SPEC-074). The mixer is made between the two, as the program
+// makes it: it is what the voices are muted in.
+void RealEngine::Impl::switch_everything_on() {
+    forget_controls();
     for (unsigned chip = 0; chip < kMaxChips; ++chip) player->filter(chip, true);
     player->initMixer(true);
     for (unsigned chip = 0; chip < kMaxChips; ++chip) {
