@@ -5,28 +5,29 @@ The working state of the project, so that any session can carry on from here. Ho
 
 ## Task
 
-count VmHWM, approve the SPEC-022 change
+> Check the agentic coding guidelines from mselin profile repo, or mselin.github.io repo:
+> https://mselin.github.io/docs/agentic-coding.zip
+> Take into use and use literate programming style.
+> Rewrite current implementation in steps
 
-(The owner's answers of 28 November 2026 to FIND-033 and FIND-037: the memory budget counts the high-water
-mark, as measured; the state save may leave the quick worker, a change to SPEC-022.)
+The owner's answers of 25 December 2026: refactor in place, one module for each pull request, behaviour
+unchanged; and literate source, in which the `.cpp` and `.h` files are the documents, with no tangle step.
 
 ## Plan
 
-1. Write the decisions into FIND-033 and FIND-037, and SPEC-022's new thread into `docs/spec.md`. Check:
-   `check_repo.py` OK. **Done** (`8cf6774`).
-2. Memory (agent, worktree `wt-mem2`): cuts that change no behaviour, a smaller `IndexRecord` and updating in
-   place in `reconcile`. Check: index unit tests pass; host peak measured as in `handover-memory.md`. **Done**: merged (`db6b7c5`);
-   host peak 70.8 to 48.2 MB, about 43 MB estimated on the device; unit 0 not in order, fuzz passes.
-3. Save worker (agent, worktree `wt-save`): saving state and settings on a thread of its own; a simulator
-   test that holds the save and wants a present tune's line within 200 ms; the key script rests on present
-   tunes (SPEC-240). Check: the test fails without the change and passes with it. **Done**: merged (`b1eaccb`); host
-   `detail_ms_max` with slowed fsync 211 to 171 ms on present tunes; TSan integration level clean.
-4. Merge both, `tools/test unit`, then `tools/test simulator`, with WERROR. Check: "0 not in order". **Done** (see Verification).
-5. Open the PR; merge on the owner's word. Then a package for the second sitting. **Done**: PR #15 merged
-   (`722e8f9`); the package was built from `722e8f9` and sent to the owner.
+Every step is a pull request that the owner merges. The check of each: the unit, simulator and integration
+levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait until the owner has seen step 2.
 
-Decided by the owner: SPEC-240's 200 ms for the detail line includes SPEC-046's rest of 150 ms (written in
-SPEC-240 and FIND-037).
+1. The guardrails: the kit fitted to this repository, alone in its pull request (branch `agentic-kit`). In work.
+2. The pilot: the player, `src/core/player*.cpp` (branch `literate-player`). Written; see Verification.
+3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
+   the sound output.
+4. The collection: `listing`, `collection`, `index`, `search`, `browser_model`, `stil`.
+5. Getting HVSC: `fetcher`, `hvsc_setup`, `complete_download`, `download_resume`, `releases`, `job`, `curl_http`.
+6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
+7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
+8. The screens: `src/ui`.
+9. The composition: `src/app`, then `src/app/hooks`.
 
 ## Established
 
@@ -86,10 +87,13 @@ Rules for working here:
 ## Changes
 
 - sidplayzero, PRs #12, #13 and #14 merged (`78cc287` on main).
-- sidplayzero, PR #15 (`find-033-037`) merged as `722e8f9`: this task.
+- sidplayzero, PRs #15 (`722e8f9`) and #16 (`7a43e1b`) merged.
+- sidplayzero, branch `literate-player`: step 2. One file of 1057 lines became four chapters.
 
 ## Verification
 
+- Step 2, `tools/test unit` with WERROR: 2174 tests, 1915 passed, 0 not in order, the same as `main`.
+- Step 2, `tools/test simulator`: 594 tests, 498 passed, 0 not in order; `tools/test integration`: 0 not in order.
 - `tools/test unit` with WERROR on the merged tree: 2174 tests, 1915 passed, 0 not in order.
 - `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
 - On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
@@ -112,12 +116,14 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-The owner's second sitting with the package from `722e8f9`: collection moved aside, then
+The owner's word on the pilot's style (step 2) and on the guardrails (step 1); then step 3.
+
+Still owed, and independent of the rewrite: the owner's second sitting with the package from
+`722e8f9`: collection moved aside, then
 `./device-run.sh --only 4,5,8 sidplayzero_0.1.0-1_arm64.deb`. With the results, write findings (SPEC-243),
 close FIND-033, FIND-035, FIND-036 and FIND-037 as the results allow, and close the Phase 5 gate.
 FIND-007 waits for the USBSID-Pico.
 
 ## Subagent files
 
-- scratchpad `handover-mem2.md`: memory cuts, worktree `wt-mem2`, branch `mem2`; done, merged (`db6b7c5`).
-- scratchpad `handover-save.md`: the save worker, worktree `wt-save`, branch `save-worker`; done, merged (`b1eaccb`).
+None. The work of earlier agents is merged, and their scratch files are gone.
