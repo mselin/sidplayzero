@@ -21,9 +21,8 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
 1. The guardrails: the kit fitted to this repository. **Done**: PR #18 merged (`ff92352`).
 2. The pilot: the player, `src/core/player*.cpp`. **Done**: PR #17 merged (`b931640`).
 3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
-   the sound output. In work: `software_backend` is written, three chapters in one file
-   (branch `literate-sound`; `tests/unit/test_play_structure.py` names its files, so it is not split); the rest of
-   the step follows in a pull request of its own.
+   the sound output. `software_backend` is **done**, PR #25: three chapters in one file, since
+   `tests/unit/test_play_structure.py` names its files. The rest is written on the branch `literate-sound-rest`.
 4. The collection: `listing`, `collection`, `index`, `search`, `browser_model`, `stil`.
 5. Getting HVSC: `fetcher`, `hvsc_setup`, `complete_download`, `download_resume`, `releases`, `job`, `curl_http`.
 6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The volume keys (SPEC-076).
+//
+// The volume belongs to the system, and the launcher and other apps change it too. So the app keeps no level of
+// its own: every press asks for the level as it is now, and goes from there to the next step of the scale. A level
+// between two steps, left by something else, is thereby brought back onto the scale.
 #include "spz/volume.h"
 
 namespace spz {
@@ -37,7 +41,7 @@ VolumeOutcome press_volume_key(SystemVolume* volume, VolumeKey key) {
         return shown(level, !muted);
     }
 
-    // The nearest multiple of 5 % above or below, never past 100 % or 0 %.
+    // The nearest step in the direction of the key: from 42 %, that is 45 % or 40 %.
     int target = level;
     if (key == VolumeKey::Up) {
         target = (level / kVolumeStep + 1) * kVolumeStep;

@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The render thread (SPEC-022, SPEC-070), and the software backend it turns.
+//
+// The loop asks again and again instead of being woken when there is room in the ring. The one that makes the room
+// is the audio callback, which may not wake anybody, since that takes a lock. A millisecond's sleep costs next to
+// nothing and is short beside the sixth of a second that the ring holds.
 #include "platform/software_sound.h"
 
 #include <chrono>

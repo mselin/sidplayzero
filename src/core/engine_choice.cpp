@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which engine plays a tune (SPEC-004, SPEC-072): the choice, the built-in tune the engines are measured
-// with, the measurement, and the file the speed factors are kept in.
+// Choosing the engine for a tune (SPEC-004, SPEC-072).
+//
+// The accurate engine sounds best and costs several times as much work as the light one. Whether a device can
+// afford it cannot be known beforehand, so it is measured there: each engine renders a tune of the app's own, and
+// the result says how many seconds of sound it makes in one second. That speed factor, divided by the number of
+// chips a tune uses, is what is left to spare while the tune plays.
+//
+// The measurement takes seconds of full load, so it is done once and kept in a file, with everything it depends
+// on that can change: the app's version and the sample rate. A kept measurement that is damaged or was made for
+// something else counts as none. Measuring again costs a few seconds; believing a wrong number costs sound that
+// falters in every tune.
 #include "spz/engine_choice.h"
 
 #include <charconv>
@@ -16,37 +25,25 @@
 
 namespace spz {
 
+// ---- The choice --------------------------------------------------------------------------------------------------
+
+EngineKind choose_engine(EngineChoice choice, const SpeedFactors& factors, int chips) {
+    switch (choice) {
+        case EngineChoice::Accurate: return EngineKind::Accurate;
+        case EngineChoice::Light: return EngineKind::Light;
+        case EngineChoice::Auto: break;
+    }
+    if (!factors.measured) return EngineKind::Light;
+    if (chips < 1) chips = 1;
+    return factors.accurate / chips >= kAccurateFactorNeeded ? EngineKind::Accurate : EngineKind::Light;
+}
+
+// ---- The tune that is measured -----------------------------------------------------------------------------------
+
+// The app brings a tune of its own because no other is sure to be there: the collection may not have been fetched
+// yet when the measurement is due, and no tune of HVSC may be in the package.
+
 namespace {
-
-const char kSpeedFile[] = "speed.ini";
-const std::size_t kSpeedFileLimit = 4096;   // the file is a few lines; anything longer is not ours
-
-using path_text::join;
-using text::trim;
-
-std::string number_text(double value) {
-    char buffer[64];
-    const std::to_chars_result made = std::to_chars(buffer, buffer + sizeof buffer, value);
-    if (made.ec != std::errc()) return "0";
-    return std::string(buffer, made.ptr);
-}
-
-// A number as the file holds it: the whole value, and nothing after it.
-bool read_number(const std::string& text, double* out) {
-    if (text.empty()) return false;
-    const char* first = text.data();
-    const char* last = first + text.size();
-    const std::from_chars_result read = std::from_chars(first, last, *out);
-    return read.ec == std::errc() && read.ptr == last;
-}
-
-bool read_whole(const std::string& text, long long* out) {
-    if (text.empty()) return false;
-    const char* first = text.data();
-    const char* last = first + text.size();
-    const std::from_chars_result read = std::from_chars(first, last, *out);
-    return read.ec == std::errc() && read.ptr == last;
-}
 
 // The PSID file of the built-in tune: a version 2 header and 37 bytes of the app's own code. Its init
 // routine starts voice 1 of the chip on a sawtooth; its play routine moves the voice's pitch on at each
@@ -93,6 +90,17 @@ Bytes make_builtin_tune() {
     return tune;
 }
 
+}  // namespace
+
+const Bytes& builtin_tune() {
+    static const Bytes tune = make_builtin_tune();
+    return tune;
+}
+
+// ---- Measuring an engine -----------------------------------------------------------------------------------------
+
+namespace {
+
 // Renders `frames` frames, a chunk at a time. False if the engine stops giving any.
 bool render_for(Engine* engine, std::size_t frames, std::vector<std::int16_t>* buffer) {
     const std::size_t chunk = buffer->size() / 2;
@@ -107,22 +115,7 @@ bool render_for(Engine* engine, std::size_t frames, std::vector<std::int16_t>* b
 
 }  // namespace
 
-EngineKind choose_engine(EngineChoice choice, const SpeedFactors& factors, int chips) {
-    switch (choice) {
-        case EngineChoice::Accurate: return EngineKind::Accurate;
-        case EngineChoice::Light: return EngineKind::Light;
-        case EngineChoice::Auto: break;
-    }
-    if (!factors.measured) return EngineKind::Light;
-    if (chips < 1) chips = 1;
-    return factors.accurate / chips >= kAccurateFactorNeeded ? EngineKind::Accurate : EngineKind::Light;
-}
-
-const Bytes& builtin_tune() {
-    static const Bytes tune = make_builtin_tune();
-    return tune;
-}
-
+// The slowest of the runs counts, not their mean: what matters is whether the engine keeps up at its worst.
 double measure_engine(Engine* engine, EngineKind kind, int sample_rate, Clock* clock) {
     if (engine == nullptr || clock == nullptr || sample_rate <= 0) return 0;
     EngineSettings settings;
@@ -144,6 +137,60 @@ double measure_engine(Engine* engine, EngineKind kind, int sample_rate, Clock* c
     return 1000.0 / static_cast<double>(slowest);
 }
 
+// ---- Keeping the measurement -------------------------------------------------------------------------------------
+
+namespace {
+
+const char kSpeedFile[] = "speed.ini";
+const std::size_t kSpeedFileLimit = 4096;   // the file is a few lines; anything longer is not ours
+
+using path_text::join;
+using text::trim;
+
+std::string number_text(double value) {
+    char buffer[64];
+    const std::to_chars_result made = std::to_chars(buffer, buffer + sizeof buffer, value);
+    if (made.ec != std::errc()) return "0";
+    return std::string(buffer, made.ptr);
+}
+
+// A number as the file holds it: the whole value, and nothing after it.
+template <typename Number>
+bool read_number(const std::string& text, Number* out) {
+    const char* last = text.data() + text.size();
+    const std::from_chars_result read = std::from_chars(text.data(), last, *out);
+    return read.ec == std::errc() && read.ptr == last;
+}
+
+bool read_factor(const std::string& text, double* out) {
+    return read_number(text, out) && std::isfinite(*out) && *out > 0;
+}
+
+using Values = std::map<std::string, std::string>;
+
+// The file's lines, `key = value`. False if anything in it is not such a line, a comment or empty.
+bool read_values(const Bytes& bytes, Values* out) {
+    // Every line ends in a line feed: a file cut short anywhere loses at least its last one (SPEC-202).
+    if (bytes.empty() || bytes.back() != '\n') return false;
+    std::size_t at = 0;
+    while (at < bytes.size()) {
+        std::size_t end = at;
+        while (end < bytes.size() && bytes[end] != '\n') ++end;
+        std::string line(reinterpret_cast<const char*>(bytes.data()) + at, end - at);
+        at = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.find('\0') != std::string::npos) return false;
+        const std::string bare = trim(line);
+        if (bare.empty() || bare[0] == '#') continue;
+        const std::size_t equals = bare.find('=');
+        if (equals == std::string::npos) return false;
+        (*out)[trim(bare.substr(0, equals))] = trim(bare.substr(equals + 1));
+    }
+    return true;
+}
+
+}  // namespace
+
 bool save_speed_factors(Files* files, const std::string& cache_folder, const SpeedFactors& factors,
                         const std::string& app_version, int sample_rate) {
     if (files == nullptr) return false;
@@ -158,38 +205,18 @@ bool save_speed_factors(Files* files, const std::string& cache_folder, const Spe
 
 SpeedFactors load_speed_factors(Files* files, const std::string& cache_folder, const std::string& app_version,
                                 int sample_rate) {
-    SpeedFactors none;
+    const SpeedFactors none;
     if (files == nullptr) return none;
     Bytes bytes;
     if (files->read(join(cache_folder, kSpeedFile), kSpeedFileLimit, &bytes) != FileStatus::Ok) return none;
-    // Every line ends in a line feed: a file cut short anywhere loses at least its last one (SPEC-202).
-    if (bytes.empty() || bytes.back() != '\n') return none;
-    std::map<std::string, std::string> values;
-    std::size_t at = 0;
-    while (at < bytes.size()) {
-        std::size_t end = at;
-        while (end < bytes.size() && bytes[end] != '\n') ++end;
-        std::string line(reinterpret_cast<const char*>(bytes.data()) + at, end - at);
-        at = end + 1;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.find('\0') != std::string::npos) return none;
-        const std::string bare = trim(line);
-        if (bare.empty() || bare[0] == '#') continue;
-        const std::size_t equals = bare.find('=');
-        if (equals == std::string::npos) return none;
-        values[trim(bare.substr(0, equals))] = trim(bare.substr(equals + 1));
-    }
-    const char* const keys[] = {"version", "sample_rate", "accurate", "light"};
-    for (const char* key : keys) {
-        if (values.count(key) == 0) return none;
-    }
+    Values values;
+    if (!read_values(bytes, &values)) return none;
+    if (values.count("version") == 0 || values["version"] != app_version) return none;
+    // A key that is missing reads as an empty text, which is no number.
     long long rate = 0;
-    if (values["version"] != app_version || !read_whole(values["sample_rate"], &rate) || rate != sample_rate) return none;
+    if (!read_number(values["sample_rate"], &rate) || rate != sample_rate) return none;
     SpeedFactors factors;
-    if (!read_number(values["accurate"], &factors.accurate) || !read_number(values["light"], &factors.light)) return none;
-    if (!std::isfinite(factors.accurate) || !std::isfinite(factors.light) || factors.accurate <= 0 || factors.light <= 0) {
-        return none;
-    }
+    if (!read_factor(values["accurate"], &factors.accurate) || !read_factor(values["light"], &factors.light)) return none;
     factors.measured = true;
     return factors;
 }

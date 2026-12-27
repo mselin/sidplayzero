@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The random order of SPEC-065: xorshift64* and the loop that permutes a list with it.
+// The random order of SPEC-065: the generator xorshift64*, and the loop that permutes a list with it.
+//
+// The standard library has both, but does not say which order std::shuffle makes: that may differ from one
+// library to the next, and a test could not know the order a seed leads to. So the specification gives every
+// step, and these are those steps. A remainder makes some orders a very little likelier than others, which nobody
+// can hear in a queue of tunes.
 #include "spz/shuffle.h"
 
 #include <utility>

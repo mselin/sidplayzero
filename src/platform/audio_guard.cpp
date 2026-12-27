@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// How the audio callback is caught at what it may not do (SPEC-022).
+//
+// A callback that allocates or locks works nearly always, and falters only when it has to wait for another thread:
+// a test that listens to the result would hardly ever see it. So the act itself is caught. A test build has its own
+// malloc() and pthread_mutex_lock(), which the linker takes before the C library's, and each looks whether its
+// thread is inside the callback. What the callback calls in turn is watched as well, the library's code included.
+//
+// free() is let through: it is defined here only because whoever replaces malloc() has to replace it too.
 #include "platform/audio_guard.h"
 
 #ifndef SPZ_AUDIO_GUARD
