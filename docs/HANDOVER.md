@@ -105,6 +105,9 @@ Rules for working here:
 - `tools/test simulator` with WERROR on the merged tree: 594 tests, 498 passed, 96 skipped, 0 not in order.
 - On `save-worker` alone (agent): `tools/test integration` (TSan) 326 tests, 0 not in order.
 - On `mem2` alone (agent): `tools/test fuzz` 13 passed, `index_fuzz` included.
+- Step 4, `listing` and `collection`, with WERROR: unit 2180 tests, 1921 passed; simulator 594, 498 passed;
+  integration 329, 327 passed; 0 not in order. `listing.bin` and every answer are the same as `main`'s for a made-up
+  database of 58,340 tunes and 3,000 damaged files. The first simulator run had one failure, the race under "Next".
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
@@ -123,7 +126,14 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 3 of the plan, the sound. miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
+Step 4 of the plan, the second half: `index`, `search`, `browser_model`, `stil`.
+
+A race in the simulator's own hook, on `main` too: `stop_app()` in `src/app/hooks/script.cpp` lets a held file
+operation go before the app has told its workers to stop, so `keep_exit_drops_work.script` fails now and then with
+"expect-file Pictures absent". A pause of 30 ms between the two makes it fail every time. To be mended in a pull
+request of its own; the test stays as it is.
+
+miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
 that sound still comes out and comes back after an output is lost, before FIND-040 is closed.
 
 FIND-041, the hang when the sound server stops, is mended (PR #23, `025ca9d`).
