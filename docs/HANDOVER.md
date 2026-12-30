@@ -109,6 +109,8 @@ Rules for working here:
 - Step 4, `listing` and `collection`, with WERROR: unit 2180 tests, 1921 passed; simulator 594, 498 passed;
   integration 329, 327 passed; 0 not in order. `listing.bin` and every answer are the same as `main`'s for a made-up
   database of 58,340 tunes and 3,000 damaged files. The first simulator run had one failure, the race under "Next".
+- Step 4, the other four, with WERROR: the same counts, 0 not in order. `index.bin`, searches, the browser's model and
+  the STIL notes are the same as `main`'s on a made-up collection of some 13,000 tunes and 40,000 damaged index files.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
