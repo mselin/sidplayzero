@@ -124,6 +124,8 @@ Rules for working here:
   FIND-042's change was merged in. They do as `main`'s do in 55,805 scenarios (each file operation failing, a stop or
   a kill at each event), with the same log and the same files left; sanitizers clean.
 - FIND-043's change, with WERROR: unit 1925, simulator 500, integration 328 passed, 0 not in order.
+- Step 6's first half, with WERROR: unit 1925, simulator 500, integration 328 passed, 0 not in order. It does as `main`
+  does over 4.5 million logged events (random files, failing operations, a real file system); sanitizers clean.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
