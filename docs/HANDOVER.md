@@ -27,7 +27,9 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
    PR #27 (`1cf9862`); `listing` is now `listing_build` and `listing`, with the layout in `listing_file.h`.
    The other four: PR #29 (`5d4d1bd`); `index` is now `index`, `index_file` and `search_text`.
 5. Getting HVSC: `fetcher`, `job`, `curl_http`, then `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
-   The first three are merged (PR #30); the fetching of one tune is now `fetch_tune`.
+   The first three are merged (PR #30); the fetching of one tune is now `fetch_tune`. The other four are on the branch
+   `literate-hvsc-setup`; with them came `hvsc_files.cpp`, `setup_steps`, `archive_check`, `install_marker`,
+   `collection_move` and `changed_paths`.
 6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
@@ -60,7 +62,7 @@ Where each phase stands:
   order: 1 check passed, 1 failed as intended, 0 not in order.
 
 Findings and test state:
-- Findings: up to FIND-042. FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
+- Findings: up to FIND-043. FIND-043 (the complete download goes on without its marker), FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
   line: present tunes, key script, the rest) are open for the owner. Open: FIND-007 (USBSID-Pico: GPL-2-only
   driver files, part `usbsid` kept out), FIND-035 (two budgets not measured) and FIND-036 (step 5's answer
   against the app's record); `docs/findings.md`, "Open".
@@ -116,6 +118,9 @@ Rules for working here:
   Integration, run twice: 326 of 327 passed each time, with another test failing each time, by the second race under
   "Next". The fetcher and the HTTP client do as `main`'s do, over random events and 518 requests of a local server.
 - FIND-042's change, with WERROR: unit 1921, simulator 500, integration 328 passed, 0 not in order.
+- Step 5's other four, with WERROR: unit 1921, simulator 498, integration 327 passed, 0 not in order, before `main` with
+  FIND-042's change was merged in. They do as `main`'s do in 55,805 scenarios (each file operation failing, a stop or
+  a kill at each event), with the same log and the same files left; sanitizers clean.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
@@ -134,7 +139,7 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 5 of the plan, the second half: `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
+Step 6 of the plan: what is kept. FIND-043 waits for the owner's word on its mending.
 
 Two races that failed a test now and then are mended. At exit a worker could still start a job that waited: FIND-042,
 `Worker::only_kept_jobs`; with a 30 ms pause in the gap, `keep_exit_drops_work.script` failed 12 of 12 before and
