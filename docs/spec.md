@@ -1527,7 +1527,8 @@ in:
    which is removed first if it exists. The `7z` process runs in its own process group and is ended if the
    job is stopped or the app exits.
 6. Check the result: no links or special files, and a song length file that gives a listing.
-7. Move it into place. First the listing in use is copied to `listing.old` in the cache. Then every file of
+7. Move it into place, once the marker names this step; if the marker cannot be written, nothing is moved and step 6
+   has failed (FIND-043). First the listing in use is copied to `listing.old` in the cache. Then every file of
    the staging folder is renamed over its place under the root, the `DOCUMENTS` folder last. Then each file
    that `listing.old` names and the new song length database does not is removed, if its MD5 is still the
    one `listing.old` gives. Files the user put there, or changed, are never removed. From here on the job cannot be stopped: "Stop" has no label.
@@ -1550,7 +1551,8 @@ conditions say, because finishing only renames files: it needs neither the memor
   fixture tree under the root and every tune present; stopping at each of steps 3 to 6 leaves the root's
   contents, compared file by file, unchanged and no staging folder; a file the test planted in the root
   survives step 7; the program killed during step 7 and started again ends with the same tree as an
-  uninterrupted run, with the files only the old release had gone and the planted file still there; a rename
+  uninterrupted run, with the files only the old release had gone and the planted file still there; a marker
+  that cannot be written as step 7 begins leaves the root unchanged and the notice names step 6; a rename
   made to fail in step 7 by the `Files` fake gives the notice, and "Finish the download" then ends with the
   same tree; Enter on a tune during the job gives the notice and loads nothing.
 - Level: host-unit, host-integration

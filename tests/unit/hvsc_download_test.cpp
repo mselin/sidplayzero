@@ -550,6 +550,49 @@ TEST_CASE("SPEC-144 after being cut short while moving files, the next start tak
     }
 }
 
+TEST_CASE("SPEC-144 when the marker cannot be written as step 7 begins, nothing is moved: the root is as it was, and the notice names step 6 (FIND-043) [parts: download-all]") {
+    Complete c;
+    bool refused = false;
+    c.on_file_operation = [&](const spz::fake::Files::Operation& op) {
+        if (refused || op.what != "rename" || op.to != c.marker || c.jobs.state().step != 6 || c.jobs.state().can_stop) return;
+        refused = true;
+        c.files.fail_at(1);
+    };
+    REQUIRE(c.download->start());
+    c.run();
+    REQUIRE(refused);
+    CHECK(snapshot(c.root) == c.before);
+    CHECK_FALSE(exists(c.staging));
+    CHECK_FALSE(exists(c.marker));
+    CHECK_FALSE(exists(c.cache + "/listing.old"));
+    CHECK(c.notices.count("MSG_DOWNLOAD_FAILED") == 1);
+    CHECK(c.notices.about("MSG_DOWNLOAD_FAILED", "step") == "6");
+    CHECK(c.events.events == Words{"failed 6"});
+    CHECK(c.play.log == Words{"off", "on"});
+    CHECK_FALSE(c.jobs.running());
+    CHECK_FALSE(c.download->unfinished());
+
+    // It can be chosen again, and then ends well.
+    c.on_file_operation = nullptr;
+    REQUIRE(c.download->start());
+    c.run();
+    c.check_finished();
+}
+
+TEST_CASE("SPEC-144 a run taken up again goes on when the marker cannot be written anew, since the one there names step 7 (FIND-043) [parts: download-all]") {
+    Complete c;
+    c.fail_move(5);
+    REQUIRE(c.download->start());
+    c.run();
+    REQUIRE(spz::read_install_marker(&c.files, c.cache) == 7);
+    c.on_file_operation = [&](const spz::fake::Files::Operation& op) {
+        if (op.what == "rename" && op.to == c.marker) c.files.fail_at(1);
+    };
+    REQUIRE(c.download->finish());
+    c.run();
+    c.check_finished();
+}
+
 TEST_CASE("SPEC-144 at the next start a marker naming a step from 1 to 6 means the clean-up: the staging folder and the marker go, the root stays [parts: download-all]") {
     for (int step = 1; step <= 6; ++step) {
         CAPTURE(step);

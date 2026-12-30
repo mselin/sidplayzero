@@ -111,13 +111,15 @@ struct CompleteDownload::Impl {
 
     std::string unpacked() const { return staging() + "/C64Music"; }
 
-    void mark(int step) {
+    // Writes the marker and shows the step. False if the marker could not be written, and is still the one before.
+    bool mark(int step) {
         Marker marker;
         marker.step = step;
         marker.archive = archive;
         marker.release = release;
-        write_marker(p.files, p.cache, marker);
+        const bool written = write_marker(p.files, p.cache, marker);
         p.jobs->progress(step, 0, 0);
+        return written;
     }
 
     // The job, in the order it runs: each part starts the next.
@@ -246,10 +248,12 @@ void CompleteDownload::Impl::take_up_again(const Marker& marker) {
     move_and_finish(true);
 }
 
-// `again`: the steps have been begun before.
+// `again`: the steps have been begun before. Nothing is moved until the marker says so: with the marker of step 6, the
+// next start would take the collection for untouched and throw away the files still to be moved (FIND-043). So that
+// failure still counts as step 6's. A run taken up again has such a marker already, whether or not it can be written.
 void CompleteDownload::Impl::move_and_finish(bool again) {
     p.jobs->no_stopping();
-    mark(7);
+    if (!mark(7) && !again) return fail_early(6);
     if (!move_into_place(again)) return fail_late(7);
     mark(8);
     if (!clean_up()) return fail_late(8);
