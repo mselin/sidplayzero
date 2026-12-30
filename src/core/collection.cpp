@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The collection (SPEC-040 to SPEC-042, SPEC-046 to SPEC-048): where it is, and what one folder of it shows.
+//
+// A folder is shown from two sources laid over each other: the files that are on the device, and what HVSC has there
+// by the listing. The device comes first. What is there is shown whether HVSC knows it or not, since people keep
+// tunes of their own beside it, and a tune that both have is one entry, a present one. The listing adds the rest, as
+// absent tunes that can be fetched.
+//
+// Names are compared byte for byte for that, and letters' case is ignored only in sorting. The file system tells
+// "A.sid" from "a.sid", so they are two files and get two entries.
+//
+// Nothing is kept here. Files come and go under the app, by its own fetches and by other programs, and a second
+// memory of them would have to be told each time. The browser model keeps what is worth keeping (SPEC-043).
 #include "spz/collection.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <unordered_set>
 #include <utility>
 
@@ -16,6 +28,65 @@
 #include "spz/tune.h"
 
 namespace spz {
+
+using path_text::collection_child;
+using text::is_tune_name;
+
+// ---- Where the collection is -------------------------------------------------------------------------------------
+
+CollectionRoot find_collection_root(const std::string& hvsc_base, const std::string& setting, const std::string& home) {
+    CollectionRoot root;
+    std::string chosen;
+    if (!hvsc_base.empty()) {   // an empty HVSC_BASE counts as unset (FIND-024)
+        chosen = hvsc_base;
+        root.from_hvsc_base = true;
+    } else if (!setting.empty()) {
+        chosen = setting;
+    } else {
+        chosen = "~/C64Music";
+    }
+    if (chosen == "~") {
+        chosen = home;
+    } else if (chosen.size() >= 2 && chosen[0] == '~' && chosen[1] == '/') {
+        chosen = home + chosen.substr(1);
+    }
+    root.path = chosen;
+    return root;
+}
+
+Collection::Collection(Files* files, std::string root, const Listing* listing)
+    : files_(files), root_(std::move(root)), listing_(listing) {}
+
+const std::string& Collection::root() const { return root_; }
+
+bool Collection::listing_open() const { return listing_ != nullptr && listing_->is_open(); }
+
+bool Collection::has_listing() const { return listing_open(); }
+
+std::string Collection::folder_place(const std::string& folder) const {
+    std::string place = root_;
+    while (place.size() > 1 && place.back() == '/') place.pop_back();
+    if (folder != "/" && !folder.empty()) place += folder;
+    return place;
+}
+
+std::string Collection::file_path(const std::string& folder, const std::string& name) const {
+    std::string place = folder_place(folder);
+    if (place.empty() || place.back() != '/') place += '/';
+    return place + name;
+}
+
+bool Collection::folder_time(const std::string& folder, std::int64_t* seconds, std::int32_t* nanoseconds) const {
+    *seconds = 0;
+    *nanoseconds = 0;
+    FileInfo info;
+    if (files_->info(folder_place(folder), &info) != FileStatus::Ok) return false;
+    *seconds = info.modified_s;
+    *nanoseconds = info.modified_ns;
+    return true;
+}
+
+// ---- The order of names, and how they are shown ------------------------------------------------------------------
 
 namespace {
 
@@ -38,30 +109,7 @@ int compare_names(std::string_view a, std::size_t ab, std::size_t ae, std::strin
     return 0;
 }
 
-using path_text::collection_child;
-using text::is_tune_name;
-
 }  // namespace
-
-CollectionRoot find_collection_root(const std::string& hvsc_base, const std::string& setting, const std::string& home) {
-    CollectionRoot root;
-    std::string chosen;
-    if (!hvsc_base.empty()) {   // an empty HVSC_BASE counts as unset (FIND-024)
-        chosen = hvsc_base;
-        root.from_hvsc_base = true;
-    } else if (!setting.empty()) {
-        chosen = setting;
-    } else {
-        chosen = "~/C64Music";
-    }
-    if (chosen == "~") {
-        chosen = home;
-    } else if (chosen.size() >= 2 && chosen[0] == '~' && chosen[1] == '/') {
-        chosen = home + chosen.substr(1);
-    }
-    root.path = chosen;
-    return root;
-}
 
 bool name_comes_before(std::string_view a, std::string_view b) {
     return compare_names(a, 0, a.size(), b, 0, b.size()) < 0;
@@ -101,127 +149,113 @@ std::string shown_name(const std::string& name) {
     return shown;
 }
 
-Collection::Collection(Files* files, std::string root, const Listing* listing)
-    : files_(files), root_(std::move(root)), listing_(listing) {}
+// ---- What one folder shows ---------------------------------------------------------------------------------------
 
-const std::string& Collection::root() const { return root_; }
+namespace {
 
-bool Collection::listing_open() const { return listing_ != nullptr && listing_->is_open(); }
+// What an entry of a folder on the device is to the browser. A link to a folder is hidden, so that no chain of
+// links leads round in a circle; a link to a tune is as good as the tune.
+enum class Shows { Nothing, Folder, Tune };
 
-bool Collection::has_listing() const { return listing_open(); }
-
-std::string Collection::folder_place(const std::string& folder) const {
-    std::string place = root_;
-    while (place.size() > 1 && place.back() == '/') place.pop_back();
-    if (folder != "/" && !folder.empty()) place += folder;
-    return place;
+Shows shows(const FileInfo& info, bool at_root) {
+    if (info.name.empty() || info.name[0] == '.' || info.is_special) return Shows::Nothing;
+    if (info.is_folder && !info.is_link) {
+        return at_root && info.name == "DOCUMENTS" ? Shows::Nothing : Shows::Folder;
+    }
+    return is_tune_name(info.name) ? Shows::Tune : Shows::Nothing;
 }
 
-std::string Collection::file_path(const std::string& folder, const std::string& name) const {
-    std::string place = folder_place(folder);
-    if (place.empty() || place.back() != '/') place += '/';
-    return place + name;
+struct Entries {
+    std::vector<FolderEntry> folders, tunes;
+};
+
+FolderEntry named(const std::string& name) {
+    FolderEntry entry;
+    entry.name = name;
+    return entry;
 }
 
-bool Collection::folder_time(const std::string& folder, std::int64_t* seconds, std::int32_t* nanoseconds) const {
-    *seconds = 0;
-    *nanoseconds = 0;
-    FileInfo info;
-    if (files_->info(folder_place(folder), &info) != FileStatus::Ok) return false;
-    *seconds = info.modified_s;
-    *nanoseconds = info.modified_ns;
-    return true;
+void add_folder(const std::string& name, Entries* entries) {
+    FolderEntry entry = named(name);
+    entry.is_folder = true;
+    entries->folders.push_back(std::move(entry));
 }
+
+Entries entries_on_device(const std::vector<FileInfo>& found, bool at_root) {
+    Entries entries;
+    for (const FileInfo& info : found) {
+        const Shows what = shows(info, at_root);
+        if (what == Shows::Folder) add_folder(info.name, &entries);
+        if (what != Shows::Tune) continue;
+        FolderEntry entry = named(info.name);
+        entry.present = true;
+        entries.tunes.push_back(std::move(entry));
+    }
+    return entries;
+}
+
+// Adds what HVSC has in the folder and the device has not.
+void add_absent(const Listing& listing, const std::string& folder, Entries* entries) {
+    std::vector<std::string> folders, tunes;
+    std::vector<TuneLengths> lengths;
+    if (!listing.folder(folder, &folders, &tunes, &lengths)) return;
+    std::unordered_set<std::string> device_folders, device_tunes;
+    for (const FolderEntry& e : entries->folders) device_folders.insert(e.name);
+    for (const FolderEntry& e : entries->tunes) device_tunes.insert(e.name);
+    for (const std::string& name : folders) {
+        if (folder == "/" && name == "DOCUMENTS") continue;
+        if (device_folders.count(name) == 0) add_folder(name, entries);
+    }
+    for (std::size_t i = 0; i < tunes.size(); ++i) {
+        if (device_tunes.count(tunes[i]) != 0) continue;
+        FolderEntry entry = named(tunes[i]);
+        entry.listed = true;
+        entry.subtunes = lengths[i].subtunes;
+        entry.first_length_ms = lengths[i].first_ms;
+        entries->tunes.push_back(std::move(entry));
+    }
+}
+
+// Sorts the entries, and gives them what follows from their names.
+std::vector<FolderEntry> in_order(const std::string& folder, Entries entries) {
+    const auto by_name = [](const FolderEntry& a, const FolderEntry& b) { return name_comes_before(a.name, b.name); };
+    std::sort(entries.folders.begin(), entries.folders.end(), by_name);
+    std::sort(entries.tunes.begin(), entries.tunes.end(), by_name);
+    for (FolderEntry& entry : entries.tunes) {
+        const std::string path = collection_child(folder, entry.name);
+        if (is_collection_path(path)) entry.path = path;
+    }
+    std::vector<FolderEntry> all = std::move(entries.folders);
+    all.insert(all.end(), std::make_move_iterator(entries.tunes.begin()), std::make_move_iterator(entries.tunes.end()));
+    for (FolderEntry& entry : all) entry.shown = shown_name(entry.name);
+    return all;
+}
+
+}  // namespace
 
 FolderListing Collection::list(const std::string& folder) const {
     FolderListing out;
     out.folder = folder;
-    const bool at_root = folder == "/";
-
+    const std::string place = folder_place(folder);
     std::vector<FileInfo> found;
-    const FileStatus status = files_->list(folder_place(folder), &found);
-    if (status != FileStatus::Ok && status != FileStatus::NotFound) {
+    const FileStatus status = files_->list(place, &found);
+    if (status == FileStatus::Ok) {
+        out.on_device = true;
+        // SPEC-132, SPEC-202: what a killed safe write left in the folder goes as the folder is listed. That
+        // changes the folder's time, so the time is asked for afterwards.
+        for (const FileInfo& info : found) {
+            if (!info.is_folder && is_temp_name(info.name)) files_->remove(place + "/" + info.name);
+        }
+        folder_time(folder, &out.modified_s, &out.modified_ns);
+    } else if (status == FileStatus::NotFound) {
+        found.clear();   // HVSC may have the folder all the same
+    } else {
         out.notice = "MSG_FOLDER_UNREADABLE";
         return out;
     }
-    if (status == FileStatus::Ok) {
-        out.on_device = true;
-        // SPEC-132, SPEC-202: what a killed safe write left in the folder goes as the folder is listed.
-        for (const FileInfo& info : found) {
-            if (!info.is_folder && is_temp_name(info.name)) files_->remove(folder_place(folder) + "/" + info.name);
-        }
-        FileInfo self;
-        if (files_->info(folder_place(folder), &self) == FileStatus::Ok) {
-            out.modified_s = self.modified_s;
-            out.modified_ns = self.modified_ns;
-        }
-    } else {
-        found.clear();
-    }
-
-    std::vector<FolderEntry> folders, tunes;
-    for (const FileInfo& info : found) {
-        if (info.name.empty() || info.name[0] == '.') continue;
-        if (info.is_special) continue;
-        if (info.is_folder && !info.is_link) {
-            if (at_root && info.name == "DOCUMENTS") continue;
-            FolderEntry entry;
-            entry.name = info.name;
-            entry.is_folder = true;
-            folders.push_back(std::move(entry));
-        } else if (is_tune_name(info.name)) {   // a file, or a link that is named as one
-            FolderEntry entry;
-            entry.name = info.name;
-            entry.present = true;
-            tunes.push_back(std::move(entry));
-        }
-    }
-
-    if (listing_open()) {
-        std::vector<std::string> listed_folders, listed_tunes;
-        std::vector<TuneLengths> listed_lengths;
-        if (listing_->folder(folder, &listed_folders, &listed_tunes, &listed_lengths)) {
-            std::unordered_set<std::string> device_folders, device_tunes;
-            for (const FolderEntry& e : folders) device_folders.insert(e.name);
-            for (const FolderEntry& e : tunes) device_tunes.insert(e.name);
-            for (const std::string& name : listed_folders) {
-                if (at_root && name == "DOCUMENTS") continue;
-                if (device_folders.count(name) != 0) continue;
-                FolderEntry entry;
-                entry.name = name;
-                entry.is_folder = true;
-                folders.push_back(std::move(entry));
-            }
-            for (std::size_t i = 0; i < listed_tunes.size(); ++i) {
-                const std::string& name = listed_tunes[i];
-                if (device_tunes.count(name) != 0) continue;
-                FolderEntry entry;
-                entry.name = name;
-                entry.present = false;
-                entry.listed = true;
-                entry.subtunes = listed_lengths[i].subtunes;
-                entry.first_length_ms = listed_lengths[i].first_ms;
-                tunes.push_back(std::move(entry));
-            }
-        }
-    }
-
-    auto by_name = [](const FolderEntry& a, const FolderEntry& b) { return name_comes_before(a.name, b.name); };
-    std::sort(folders.begin(), folders.end(), by_name);
-    std::sort(tunes.begin(), tunes.end(), by_name);
-    for (FolderEntry& entry : tunes) {
-        const std::string path = collection_child(folder, entry.name);
-        if (is_collection_path(path)) entry.path = path;
-    }
-    out.entries.reserve(folders.size() + tunes.size());
-    for (FolderEntry& entry : folders) {
-        entry.shown = shown_name(entry.name);
-        out.entries.push_back(std::move(entry));
-    }
-    for (FolderEntry& entry : tunes) {
-        entry.shown = shown_name(entry.name);
-        out.entries.push_back(std::move(entry));
-    }
+    Entries entries = entries_on_device(found, folder == "/");
+    if (listing_open()) add_absent(*listing_, folder, &entries);
+    out.entries = in_order(folder, std::move(entries));
     return out;
 }
 
@@ -229,26 +263,21 @@ bool Collection::has_entries() const {
     std::vector<FileInfo> found;
     if (files_->list(folder_place("/"), &found) != FileStatus::Ok) return false;
     if (listing_open() && listing_->tune_count() > 0) return true;
-    for (const FileInfo& info : found) {
-        if (info.name.empty() || info.name[0] == '.' || info.is_special) continue;
-        if (info.is_folder && !info.is_link) {
-            if (info.name != "DOCUMENTS") return true;
-        } else if (is_tune_name(info.name)) {
-            return true;
-        }
-    }
-    return false;
+    return std::any_of(found.begin(), found.end(),
+                       [](const FileInfo& info) { return shows(info, true) != Shows::Nothing; });
 }
 
+// ---- What the detail line says of a tune -------------------------------------------------------------------------
+
+// Of an absent tune only the listing knows anything. Of a present one the file itself is asked: it may be another
+// tune than HVSC has under that name, so its length is looked up by what is in it, not by its path (SPEC-063).
 EntryDetail Collection::detail(const std::string& folder, const FolderEntry& entry, Millis default_length_ms) const {
     EntryDetail detail;
-    if (entry.is_folder) {
-        detail.is_folder = true;
-        return detail;
-    }
+    detail.is_folder = entry.is_folder;
+    if (entry.is_folder) return detail;
     detail.present = entry.present;
+    ListedTune listed;
     if (!entry.present) {
-        ListedTune listed;
         if (listing_open() && listing_->by_path(collection_child(folder, entry.name), &listed)) {
             detail.subtunes = static_cast<int>(listed.lengths.size());
             if (!listed.lengths.empty()) detail.length_ms = listed.lengths[0];
@@ -263,14 +292,9 @@ EntryDetail Collection::detail(const std::string& folder, const FolderEntry& ent
     detail.title = info.title;
     detail.author = info.author;
     detail.subtunes = info.songs;
-    if (listing_open()) {
-        ListedTune listed;
-        if (listing_->by_md5(md5_hex(bytes), &listed)) {
-            const int song = info.default_song > 0 ? info.default_song : 1;
-            if (song <= static_cast<int>(listed.lengths.size())) {
-                detail.length_ms = listed.lengths[static_cast<std::size_t>(song - 1)];
-            }
-        }
+    if (listing_open() && listing_->by_md5(md5_hex(bytes), &listed)) {
+        const std::size_t song = static_cast<std::size_t>(info.default_song);   // from 1, as read_tune_info() gives it
+        if (song <= listed.lengths.size()) detail.length_ms = listed.lengths[song - 1];
     }
     return detail;
 }
