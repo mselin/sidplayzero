@@ -2034,8 +2034,9 @@ records it, to the first screen update flushed after the browser has its first s
 - Level: simulator, host-integration, device
 
 **SPEC-201 Stopping.** A held ESC (SPEC-106), SIGTERM and SIGINT all do the same, in this order: stop taking
-keys; stop the sound backend, which silences and closes the stream; put the screen's brightness back if the
-app had turned it off (SPEC-207); write `state.ini` (SPEC-132); tell the workers to stop, which cuts a
+keys, and start no more jobs on the workers: those that wait are dropped, but for the saves and the screen's
+brightness (FIND-042); stop the sound backend, which silences and closes the stream; put the screen's brightness
+back if the app had turned it off (SPEC-207); write `state.ini` (SPEC-132); tell the workers to stop, which cuts a
 download short and keeps its partial file, ends a `7z` child and its process group, and keeps the index as
 last saved; write the measurements if they were asked for (SPEC-241); release the lock; exit with status 0.
 This takes at most 1 s. A second signal during it ends the process at once.
@@ -2043,7 +2044,8 @@ This takes at most 1 s. A second signal during it ends the process at once.
 - Priority: Must
 - Oracle: an integration test starts the real program with a script that plays a fixture tune, sends
   SIGTERM, and sees it end with status 0 within 1 s of the real clock, `state.ini` naming that tune, and no
-  child process left; the same with SIGINT, and with a fake download held open. On the device `exit_ms` is
+  child process left; the same with SIGINT, and with a fake download held open. A worker that was told to start
+  only the kept jobs ends the one that runs, runs the kept ones and no other. On the device `exit_ms` is
   at most 1,000‡ and a held ESC brings the launcher back.
 - Level: host-integration, simulator, device
 

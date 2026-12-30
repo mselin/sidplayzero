@@ -141,6 +141,20 @@ brief the project started from, so the findings below are raised against that br
 
 ## Closed
 
+### FIND-042 A job that waits on a worker could still start while the app was leaving
+- Phase: 5, implementation (found by a test that failed once in a while, 27 December 2026)
+- Observed: the simulator's test that a screenshot which waits at exit is never written (`keep_exit_drops_work.script`)
+  fails now and then, because it is written. At exit the app stops the sound, puts the brightness back and writes
+  `state.ini`, and only then stops its workers; until then a worker whose job ends takes the next that waits. A 30 ms
+  pause at the right place makes the test fail every time. SPEC-201 has that order, and does not say what becomes of
+  the jobs that wait. Seen in the test only; by the code, the app on the device can do the same.
+- Concerns: SPEC-201
+- Resolution: from the moment the app is asked to leave, its workers start no job but the saves and the screen's
+  brightness, and drop those that wait (`Worker::only_kept_jobs`, called by `App::leave`). The order of the exit is as
+  it was. SPEC-201 says so, and its oracle names the new test, `tests/simulator/structure_worker_exit_test.cpp`. The
+  test that failed is unchanged.
+- Status: closed. The owner asked for the fix on 30 December 2026
+
 ### FIND-041 Sound does not come back, and closing it hangs, when the sound server stops while a tune plays
 - Phase: 5, implementation (found while FIND-040 was tried against a real PulseAudio server, 26 December 2026)
 - Observed: with the server killed while a stream is open, `MiniaudioSink` reports no lost device, and

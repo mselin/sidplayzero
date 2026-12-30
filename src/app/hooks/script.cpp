@@ -202,6 +202,8 @@ private:
     void stop_app() {
         stop_pulling();
         if (app_) {
+            // As a key or a signal does it: from here on the workers start no other job (FIND-042).
+            app_->leave();
             // On the fake clock nothing moves the clock while the app leaves: a file operation held by
             // `files.list_delay_ms` or `files.sync_delay_ms` gives up waiting and is done at once, so that
             // the saves of SPEC-201 end (as the app's own at_exit seam does later for the workers).
