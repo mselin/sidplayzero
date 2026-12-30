@@ -44,15 +44,26 @@ Worker::~Worker() {
     if (thread_.joinable()) thread_.detach();
 }
 
+std::deque<Worker::Job> Worker::drop_unkept() {
+    std::deque<Job> kept, dropped;
+    for (Job& job : jobs_) (job.kept ? kept : dropped).push_back(std::move(job));
+    jobs_.swap(kept);
+    return dropped;
+}
+
+void Worker::only_kept_jobs() {
+    std::deque<Job> dropped;   // made before the lock is taken, so it goes after the lock is given back
+    std::lock_guard<std::mutex> lock(mutex_);
+    only_kept_ = true;
+    dropped = drop_unkept();
+}
+
 void Worker::stop() {
     std::deque<Job> dropped;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
-        // SPEC-201: what waits is dropped, but for the kept jobs (the saves), which still run.
-        std::deque<Job> kept;
-        for (Job& job : jobs_) (job.kept ? kept : dropped).push_back(std::move(job));
-        jobs_.swap(kept);
+        dropped = drop_unkept();
     }
     wake_.notify_all();
     if (std::this_thread::get_id() == id_) return;   // a thread cannot join itself
@@ -63,7 +74,7 @@ void Worker::stop() {
 void Worker::add(Job job, bool first) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (stopping_) return;
+        if (stopping_ || (only_kept_ && !job.kept)) return;
         if (first) jobs_.push_front(std::move(job));
         else jobs_.push_back(std::move(job));
     }
