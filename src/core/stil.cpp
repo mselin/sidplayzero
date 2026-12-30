@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Notes from STIL (SPEC-097): the entry DOCUMENTS/STIL.txt has for a tune, read with the limits of SPEC-204.
+//
+// The file is read through from the top for every tune asked about. It is a few megabytes, the panel is opened now
+// and then, and the quick worker does it: a table of where each entry starts would be one more file to keep true.
+//
+// The text is Latin-1 and stays so until the end. The path is compared as bytes: an HVSC path is ASCII.
 #include "spz/stil.h"
 
 #include <cstdint>
@@ -13,10 +18,9 @@ namespace spz {
 
 const char* const kNoNotes = "No notes for this tune";
 
+// ---- The lines of the file ---------------------------------------------------------------------------------------
+
 namespace {
-
-
-using text::latin1_to_utf8;
 
 // The lines of the file, one at a time: a line ends at LF, with a CR before it dropped; a zero byte ends
 // its line, and a line is cut at 4,096 bytes, the rest of it dropped in both cases.
@@ -55,6 +59,32 @@ int subtune_line(const std::string& line) {
     return number;
 }
 
+// ---- The entry of a tune -----------------------------------------------------------------------------------------
+
+// The lines to show, for the file and for the subtune. None if STIL has no entry for the path.
+std::vector<std::string> lines_about(const std::string& path, int subtune, const Bytes& bytes) {
+    std::vector<std::string> kept;
+    Lines lines(bytes);
+    std::string line;
+    bool inside = false;   // in an entry, between its path's line and the empty line after it
+    bool ours = false;     // and that entry is the tune's
+    int part = 0;          // the subtune the lines are about now; 0 for the file
+    while (lines.next(&line)) {
+        if (!inside) {
+            inside = !line.empty() && line[0] == '/';
+            ours = inside && line == path;
+        } else if (line.empty()) {
+            if (ours) break;
+            inside = false;
+        } else if (ours) {
+            const int number = subtune_line(line);
+            if (number > 0) part = number;
+            else if (part == 0 || part == subtune) kept.push_back(line);
+        }
+    }
+    return kept;
+}
+
 StilNotes none(const std::string& notice = "") {
     StilNotes notes;
     notes.text = kNoNotes;
@@ -70,47 +100,17 @@ StilNotes stil_notes(Files* files, const std::string& stil_file, const std::stri
     const FileStatus status = files->read(stil_file, kStilSizeLimit, &bytes);
     if (status == FileStatus::TooLarge) return none("MSG_FILE_TOO_LARGE");
     if (status != FileStatus::Ok || path.empty()) return none();
-
-    Lines lines(bytes);
-    std::string line;
-    bool inside = false;        // in an entry, between its path's line and the empty line after it
-    bool ours = false;          // and that entry is the tune's
-    int part = 0;               // the subtune the lines are about now; 0 for the file
-    std::vector<std::string> kept;
-    bool found = false;
-    while (lines.next(&line)) {
-        if (!inside) {
-            if (!line.empty() && line[0] == '/') {
-                inside = true;
-                ours = line == path;
-                part = 0;
-                if (ours) found = true;
-            }
-            continue;
-        }
-        if (line.empty()) {
-            inside = false;
-            if (ours) break;
-            continue;
-        }
-        if (!ours) continue;
-        const int number = subtune_line(line);
-        if (number > 0) {
-            part = number;
-            continue;
-        }
-        if (part == 0 || part == subtune) kept.push_back(line);
-    }
-    if (!found || kept.empty()) return none();
+    const std::vector<std::string> kept = lines_about(path, subtune, bytes);
+    if (kept.empty()) return none();
 
     StilNotes notes;
     notes.found = true;
     std::string text;
-    for (std::size_t i = 0; i < kept.size(); ++i) {
-        if (i) text += '\n';
-        text += kept[i];
+    for (const std::string& line : kept) {
+        if (&line != &kept.front()) text += '\n';
+        text += line;
     }
-    notes.text = latin1_to_utf8(text);
+    notes.text = text::latin1_to_utf8(text);
     return notes;
 }
 
