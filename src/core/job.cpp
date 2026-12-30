@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Jobs (SPEC-140, SPEC-147): which one runs, where it is, and whether it was asked to stop.
+//
+// "Stop" is a question, and not a command: only the job knows where it can be left, and what it has to clean up. So
+// this notes that it was asked, and the job looks at that note between its steps. Nothing here waits for anything.
 #include "spz/job.h"
 
 #include <mutex>

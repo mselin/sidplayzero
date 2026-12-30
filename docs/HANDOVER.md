@@ -23,10 +23,11 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
 3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
    the sound output. **Done**: PRs #25 and #26 (`f87d902`). `software_backend` stays one file, since
    `tests/unit/test_play_structure.py` names its files.
-4. The collection: `listing`, `collection`, then `index`, `search`, `browser_model`, `stil`. The first two:
-   **done**, PR #27 (`1cf9862`); `listing` is now `listing_build` and `listing`, with the layout in `listing_file.h`.
-   The other four are on the branch `literate-collection-rest`; `index` is now `index`, `index_file` and `search_text`.
-5. Getting HVSC: `fetcher`, `hvsc_setup`, `complete_download`, `download_resume`, `releases`, `job`, `curl_http`.
+4. The collection: `listing`, `collection`, then `index`, `search`, `browser_model`, `stil`. **Done**. The first two:
+   PR #27 (`1cf9862`); `listing` is now `listing_build` and `listing`, with the layout in `listing_file.h`.
+   The other four: PR #29 (`5d4d1bd`); `index` is now `index`, `index_file` and `search_text`.
+5. Getting HVSC: `fetcher`, `job`, `curl_http`, then `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
+   The first three are on the branch `literate-hvsc`; the fetching of one tune is now `fetch_tune`.
 6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
@@ -129,7 +130,7 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 5 of the plan, getting HVSC, once the pull request of `literate-collection-rest` is merged.
+Step 5 of the plan, the second half: `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
 
 A race in the simulator's own hook, on `main` too: `stop_app()` in `src/app/hooks/script.cpp` lets a held file
 operation go before the app has told its workers to stop, so `keep_exit_drops_work.script` fails now and then with

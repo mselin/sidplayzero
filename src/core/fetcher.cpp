@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Fetching a tune when it is played (SPEC-141), with SPEC-143's 60 s, the limit on unattended requests,
-// the gate of SPEC-152, the room on the card, and SPEC-154's rule for where a tune may be written.
+// The fetcher (SPEC-141, SPEC-143, SPEC-152): which tune is fetched, when, and who is told. The fetching of one is in
+// fetch_tune.cpp.
 //
-// The state is shared between the UI thread (request(), the cancel calls, the timers, what is posted to
-// the UI executor) and the fetch worker, under one mutex. The worker runs one "pump" job at a time, which
-// takes the next fetch from the state until there is none: the tune to be played first, then the
-// fetch-aheads, then the files of "Fetch missing". Nothing is posted to the fetch worker while a pump
-// runs, so the UI thread and the worker never post to the same executor at once.
+// Two threads are at it. The UI thread asks and changes its mind; the fetch worker fetches, which may take long on a
+// slow network. What they share is FetchState, under one mutex, and the mutex is never held during a fetch, so that asking
+// never waits. The state is held by a shared pointer besides, since jobs and timers may outlast the Fetcher.
+//
+// At any time there is at most one of each of these:
+//
+//   - The tune to be played (`play`). The user looks at one tune, so a new wish replaces the one before, whatever
+//     that was waiting for. Timers and answers of a wish that was replaced are told by `generation`.
+//   - The fetch in flight (`fly_...`). It is often, but not always, that of the tune to be played: it may be a
+//     fetch-ahead, a file of "Fetch missing", or one that was cancelled and has not noticed yet.
+//   - A pump, the job on the fetch worker that takes the next fetch until there is none. While it runs nothing else
+//     is posted there, so what goes first is decided here, at the last moment, and not by the order of posting.
+//
+// A request in flight for a tune that is now wanted for another reason is taken over, and not made again.
+//
+// Six unattended requests are allowed in any minute (SPEC-141). One takes its place in that limit when it is queued, and gives it back if no request came of it.
 #include "spz/fetcher.h"
 
 #include <algorithm>
@@ -17,18 +28,54 @@
 #include <set>
 #include <utility>
 
-#include "hvsc_files.h"
-#include "spz/md5.h"
-#include "spz/path_text.h"
-#include "spz/paths.h"
-#include "spz/safe_file.h"
-#include "spz/tune.h"
+#include "fetch_tune.h"
 
 namespace spz {
 
-using namespace hvsc_detail;
+using hvsc_detail::FetchOutcome;
+
+bool fetch_ahead_due(Millis length_ms, Millis elapsed_ms) {
+    return length_ms > 0 && length_ms - elapsed_ms <= kFetchAheadMs;
+}
+
+// ---- The limit on unattended requests ----------------------------------------------------------------------------
 
 namespace {
+
+const Millis kMinuteMs = 60 * 1000;
+
+// Not a place in the limit: of a request that a key asked for, or a file of "Fetch missing".
+const std::int64_t kNoStamp = -1;
+
+// The unattended requests of the last minute. A request's place is known by its stamp, the time it was asked for.
+class UnattendedLimit {
+public:
+    bool allows(std::int64_t now) {
+        forget_old(now);
+        return stamps_.size() < static_cast<std::size_t>(kFetchUnattendedInAMinute);
+    }
+    std::int64_t take(std::int64_t now) {
+        stamps_.push_back(now);
+        return now;
+    }
+    // Gives a place back: no request was made.
+    void give_back(std::int64_t stamp) {
+        if (stamp == kNoStamp) return;
+        const auto found = std::find(stamps_.begin(), stamps_.end(), stamp);
+        if (found != stamps_.end()) stamps_.erase(found);
+    }
+    // How long until the oldest place is free; at least 1 ms.
+    Millis wait(std::int64_t now) {
+        forget_old(now);
+        return stamps_.empty() ? 1 : std::max<Millis>(1, stamps_.front() + kMinuteMs - now);
+    }
+
+private:
+    void forget_old(std::int64_t now) {
+        while (!stamps_.empty() && stamps_.front() <= now - kMinuteMs) stamps_.pop_front();
+    }
+    std::deque<std::int64_t> stamps_;
+};
 
 // SPEC-069's failures that SPEC-143 rests after, when an unattended fetch or a fetch-ahead fails so.
 bool rests_after(const std::string& message) {
@@ -36,60 +83,52 @@ bool rests_after(const std::string& message) {
            message == "MSG_CANNOT_WRITE";
 }
 
-std::string message_of(HttpFailure failure) {
-    switch (failure) {
-        case HttpFailure::None: return "";
-        case HttpFailure::NotFound: return "MSG_FETCH_NOT_FOUND";
-        case HttpFailure::Network:
-        case HttpFailure::Tls: return "MSG_FETCH_NETWORK";
-        case HttpFailure::TooLarge: return "MSG_FETCH_TOO_LARGE";
-        case HttpFailure::CannotWrite: return "MSG_CANNOT_WRITE";
-        case HttpFailure::CardFull: return "MSG_CARD_FULL";
-        case HttpFailure::Cancelled: break;
-    }
-    return "";
-}
-
-const std::int64_t kNoStamp = -1;
-
 }  // namespace
 
-bool fetch_ahead_due(Millis length_ms, Millis elapsed_ms) {
-    return length_ms > 0 && length_ms - elapsed_ms <= kFetchAheadMs;
-}
+// ---- What the two threads share ----------------------------------------------------------------------------------
 
-struct FetchState;
-
-struct Fetcher::Impl {
-    std::shared_ptr<FetchState> state;
-};
-
-// What a fetch came to.
-struct Outcome {
-    bool cancelled = false;
-    bool requested = false;   // a request was made of the server
-    bool arrived = false;     // a new file is at the tune's path
-    std::string message;      // "" when the file can be played
-};
-
+// Unless a function says otherwise, it is called with the lock held.
 struct FetchState : std::enable_shared_from_this<FetchState> {
-    FetcherParts p;
-    FetchListener* listener = nullptr;
-    mutable std::mutex mutex;
-
-    // The tune to be played: there is one at a time.
-    enum class Play { None, Timer, Asking, Queued, Flying };
-    Play play = Play::None;
-    std::string play_path;
-    FetchWhy play_why = FetchWhy::Chosen;
-    std::int64_t play_stamp = kNoStamp;   // its place in the limit of unattended requests, if it has one
-    Clock::TimerId timer = 0;
-    std::uint64_t generation = 0;         // changes whenever the tune to be played is forgotten
-
     struct Queued {
         std::string path;
         std::int64_t stamp = kNoStamp;
     };
+
+    FetchAnswer ask_playlist(const std::string& path);
+    FetchAnswer ask_ahead(const std::string& path);
+    FetchAnswer ask_play(std::unique_lock<std::mutex>* lock, const std::string& path, FetchWhy why);
+    FetchAnswer ask_unattended(const std::string& path);
+    void take_over(const std::string& path, FetchWhy why);
+    void queue_play(const std::string& path, FetchWhy why, std::int64_t stamp, bool tell_started);
+
+    void start_waiting(const std::string& path, FetchWhy why, std::int64_t now);
+    void wait_over(const std::string& path, FetchWhy why, std::uint64_t waited);
+    void ask_notice(std::unique_lock<std::mutex>* lock, const std::string& path, FetchWhy why);
+
+    void end_wait();
+    void cancel_flight();
+    void forget_play(const std::string& keep);
+    template <typename Which>
+    void drop_aheads(Which which);
+
+    void ensure_pump();
+    void pump();
+    bool take_next(std::string* path);
+    void finished(const std::string& path, const FetchOutcome& outcome);
+
+    FetcherParts p;
+    FetchListener* listener = nullptr;
+    mutable std::mutex mutex;
+
+    // The tune to be played.
+    enum class Play { None, Timer, Asking, Queued, Flying };
+    Play play = Play::None;
+    std::string play_path;
+    FetchWhy play_why = FetchWhy::Chosen;
+    std::int64_t play_stamp = kNoStamp;
+    Clock::TimerId timer = 0;
+    std::uint64_t generation = 0;   // changes whenever the tune to be played is forgotten
+
     std::deque<Queued> aheads, playlist;
     bool pump_posted = false;
 
@@ -98,321 +137,341 @@ struct FetchState : std::enable_shared_from_this<FetchState> {
     std::string fly_path;
     FetchWhy fly_why = FetchWhy::Chosen;
     std::int64_t fly_stamp = kNoStamp;
-    std::atomic<bool> fly_cancel{false};
+    std::atomic<bool> fly_cancel{false};   // what the fetch looks at
+    bool fly_unwanted = false;             // it was cancelled, and has not been taken over since
 
-    std::set<std::string> present;                      // fetched, or found on the device, in this run
-    std::map<std::string, std::string> ahead_failed;    // a fetch-ahead's failure, for the entry's turn
-    std::deque<std::int64_t> unattended;                // when each unattended request of the last minute was asked for
-    std::int64_t rest_until = -1;                       // SPEC-143
+    std::set<std::string> present;                     // fetched, or found on the device, in this run
+    std::map<std::string, std::string> ahead_failed;   // a fetch-ahead's failure, for the entry's turn
+    UnattendedLimit limit;
+    std::int64_t rest_until = -1;                      // SPEC-143
+};
 
-    // --- the limit of six unattended requests in any minute ---
+struct Fetcher::Impl {
+    std::shared_ptr<FetchState> state;
+};
 
-    void forget_old(std::int64_t now) {
-        while (!unattended.empty() && unattended.front() <= now - 60 * 1000) unattended.pop_front();
+namespace {
+
+bool has(const std::deque<FetchState::Queued>& queue, const std::string& path) {
+    return std::any_of(queue.begin(), queue.end(), [&path](const FetchState::Queued& q) { return q.path == path; });
+}
+
+}  // namespace
+
+// ---- Asking for a tune -------------------------------------------------------------------------------------------
+
+FetchAnswer Fetcher::request(const std::string& path, FetchWhy why) {
+    FetchState& s = *impl_->state;
+    std::unique_lock<std::mutex> lock(s.mutex);
+    if (why == FetchWhy::Playlist) return s.ask_playlist(path);
+    if (why == FetchWhy::Ahead) return s.ask_ahead(path);
+    return s.ask_play(&lock, path, why);
+}
+
+FetchAnswer FetchState::ask_playlist(const std::string& path) {
+    playlist.push_back({path, kNoStamp});
+    ensure_pump();
+    return FetchAnswer::Fetching;
+}
+
+FetchAnswer FetchState::ask_ahead(const std::string& path) {
+    if (present.count(path) > 0) return FetchAnswer::Present;
+    if (flying && fly_path == path) return FetchAnswer::Fetching;
+    if ((play == Play::Queued || play == Play::Flying) && play_path == path) return FetchAnswer::Fetching;
+    if (has(aheads, path)) return FetchAnswer::Fetching;
+    const std::int64_t now = p.clock->now_ms();
+    if (!p.gate->accepted()) return FetchAnswer::NoticeNeeded;
+    if (now < rest_until) return FetchAnswer::Resting;
+    if (!limit.allows(now)) return FetchAnswer::OverLimit;
+    ahead_failed.erase(path);
+    aheads.push_back({path, limit.take(now)});
+    ensure_pump();
+    return FetchAnswer::Fetching;
+}
+
+// Whatever the answer, the tune that was to be played before is forgotten, unless it is this one.
+FetchAnswer FetchState::ask_play(std::unique_lock<std::mutex>* lock, const std::string& path, FetchWhy why) {
+    if (present.count(path) > 0) {
+        forget_play("");
+        return FetchAnswer::Present;
     }
-    bool limit_allows(std::int64_t now) {
-        forget_old(now);
-        return unattended.size() < static_cast<std::size_t>(kFetchUnattendedInAMinute);
+    if (flying && fly_path == path && fly_why != FetchWhy::Playlist) {
+        take_over(path, why);
+        return FetchAnswer::Fetching;
     }
-    std::int64_t count_unattended(std::int64_t now) {
-        unattended.push_back(now);
-        return now;
+    if (why == FetchWhy::Unattended) return ask_unattended(path);
+    forget_play(path);
+    if (why == FetchWhy::Stepped) {
+        start_waiting(path, why, p.clock->now_ms());
+        return FetchAnswer::Waiting;
     }
-    // A counted request that was never made (the tune was on the device, or it was given up first) does
-    // not count.
-    void uncount(std::int64_t stamp) {
-        if (stamp == kNoStamp) return;
-        const auto found = std::find(unattended.begin(), unattended.end(), stamp);
-        if (found != unattended.end()) unattended.erase(found);
+    if (!p.gate->accepted()) {
+        ask_notice(lock, path, why);
+        return FetchAnswer::AskingNotice;
     }
+    queue_play(path, why, kNoStamp, false);
+    return FetchAnswer::Fetching;
+}
 
-    // --- the fetch worker ---
-
-    void ensure_pump() {
-        if (pump_posted) return;
-        pump_posted = true;
-        std::shared_ptr<FetchState> self = shared_from_this();
-        p.fetch_worker->post([self] { self->pump(); });
+FetchAnswer FetchState::ask_unattended(const std::string& path) {
+    const std::int64_t now = p.clock->now_ms();
+    const auto refuse = [this](FetchAnswer answer) {
+        forget_play("");
+        return answer;
+    };
+    if (ahead_failed.count(path) > 0) return refuse(FetchAnswer::Failed);
+    if (!p.gate->accepted()) return refuse(FetchAnswer::NoticeNeeded);
+    if (now < rest_until) return refuse(FetchAnswer::Resting);
+    forget_play(path);
+    // A fetch-ahead of this tune that has not begun becomes its request, with its place in the limit.
+    const auto ahead = std::find_if(aheads.begin(), aheads.end(), [&path](const Queued& q) { return q.path == path; });
+    if (ahead != aheads.end()) {
+        const std::int64_t stamp = ahead->stamp;
+        aheads.erase(ahead);
+        queue_play(path, FetchWhy::Unattended, stamp, false);
+        return FetchAnswer::Fetching;
     }
-
-    void pump() {
-        // Whatever comes, the pump is never left marked as posted, nor a fetch as in flight: that would stop
-        // every fetch after it (A8).
-        struct Ended {
-            explicit Ended(FetchState* of) : s(of) {}
-            ~Ended() {
-                if (clean) return;
-                std::lock_guard<std::mutex> lock(s->mutex);
-                s->pump_posted = false;
-                s->flying = false;
-                if (s->play == Play::Flying) s->play = Play::None;
-            }
-            FetchState* s;
-            bool clean = false;
-        } ended(this);
-        for (;;) {
-            std::string path;
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                if (play == Play::Queued) {
-                    path = play_path;
-                    fly_why = play_why;
-                    fly_stamp = play_stamp;
-                    play_stamp = kNoStamp;
-                    play = Play::Flying;
-                } else if (!aheads.empty()) {
-                    path = aheads.front().path;
-                    fly_stamp = aheads.front().stamp;
-                    fly_why = FetchWhy::Ahead;
-                    aheads.pop_front();
-                } else if (!playlist.empty()) {
-                    path = playlist.front().path;
-                    fly_stamp = kNoStamp;
-                    fly_why = FetchWhy::Playlist;
-                    playlist.pop_front();
-                } else {
-                    pump_posted = false;
-                    ended.clean = true;
-                    return;
-                }
-                flying = true;
-                fly_path = path;
-                fly_cancel = false;
-            }
-            // A fetch that throws (a seam that fails in a way it does not report) has failed, and is told so.
-            Outcome outcome;
-            try {
-                outcome = fetch(path);
-            } catch (...) {
-                outcome = Outcome();
-                outcome.message = "MSG_CANNOT_WRITE";
-            }
-            finished(path, outcome);
-        }
+    if (!limit.allows(now)) {
+        start_waiting(path, FetchWhy::Unattended, now);
+        return FetchAnswer::Waiting;
     }
+    queue_play(path, FetchWhy::Unattended, limit.take(now), false);
+    return FetchAnswer::Fetching;
+}
 
-    // After a fetch: what is told, and to whom.
-    void finished(const std::string& path, const Outcome& outcome) {
-        std::lock_guard<std::mutex> lock(mutex);
-        const FetchWhy why = fly_why;
-        const bool was_play = play == Play::Flying && play_path == path;
-        flying = false;
-        if (!outcome.requested) uncount(fly_stamp);
-        fly_stamp = kNoStamp;
-        if (outcome.cancelled) {
-            // Taken over after it had been cancelled: the tune to be played is asked for again.
-            if (was_play && !fly_cancel_wanted_) {
-                play = Play::Queued;
-            } else if (was_play) {
-                play = Play::None;
-            }
-            fly_cancel_wanted_ = false;
-            return;
-        }
-        fly_cancel_wanted_ = false;
-        if (was_play) play = Play::None;
-        std::shared_ptr<FetchState> self = shared_from_this();
-        if (outcome.message.empty()) {
-            present.insert(path);
-            ahead_failed.erase(path);
-            const bool arrived = outcome.arrived;
-            p.ui->post([self, path, why, arrived] {
-                if (arrived && self->p.arrivals) self->p.arrivals->tune_arrived(path);
-                if (self->listener) self->listener->fetched(path, why);
-            });
-            return;
-        }
-        if (why == FetchWhy::Ahead) ahead_failed[path] = outcome.message;
-        if ((why == FetchWhy::Ahead || why == FetchWhy::Unattended) && rests_after(outcome.message)) {
-            rest_until = p.clock->now_ms() + kFetchRestMs;
-        }
-        const std::string message = outcome.message;
-        p.ui->post([self, path, why, message] {
-            if (self->listener) self->listener->fetch_failed(path, why, message);
+// The request in flight is this tune's, and what it comes to is told as `why`. It may have been cancelled a moment
+// ago, and may have noticed: finished() sees to that.
+void FetchState::take_over(const std::string& path, FetchWhy why) {
+    forget_play(path);
+    fly_cancel = false;
+    fly_unwanted = false;
+    fly_why = why;
+    play = Play::Flying;
+    play_path = path;
+    play_why = why;
+}
+
+void FetchState::queue_play(const std::string& path, FetchWhy why, std::int64_t stamp, bool tell_started) {
+    play = Play::Queued;
+    play_path = path;
+    play_why = why;
+    play_stamp = stamp;
+    drop_aheads([&path](const Queued& q) { return q.path == path; });   // it is this request now
+    if (tell_started) {
+        p.ui->post([self = shared_from_this(), path] {
+            if (self->listener) self->listener->fetch_started(path);
         });
     }
+    ensure_pump();
+}
 
-    // One fetch, on the fetch worker, with no lock held.
-    Outcome fetch(const std::string& path) {
-        Outcome outcome;
-        ListedTune listed;
-        // SPEC-154: only an HVSC path that the listing names is ever requested or written.
-        if (!is_hvsc_path(path) || p.listing == nullptr || !p.listing->is_open() || !p.listing->by_path(path, &listed)) {
-            outcome.message = "MSG_ENTRY_MISSING";
-            return outcome;
-        }
-        const std::string target = p.root + path;
-        FileInfo info;
-        bool again = false;   // a present tune that an update found changed (SPEC-148)
-        if (p.files->info(target, &info) == FileStatus::Ok) {
-            if (p.changed == nullptr || !p.changed->fetch_again(path)) return outcome;
-            again = true;
-        }
-        // From here on, a failure of a fetch again leaves the file on the device to be played.
-        const auto failed = [&](const std::string& message) {
-            outcome.message = again ? "" : message;
-            return outcome;
-        };
-        std::uint64_t free_bytes = 0;
-        if (p.files->free_bytes(target, &free_bytes) != FileStatus::Ok || free_bytes < kFetchRoomBytes) {
-            return failed("MSG_CARD_FULL");
-        }
-        const std::string folder = path_text::folder_of(target);
-        if (p.files->make_folders(folder) != FileStatus::Ok) return failed("MSG_CANNOT_WRITE");
-        if (fly_cancel) {
-            outcome.cancelled = true;
-            return outcome;
-        }
+// ---- Waiting before a request ------------------------------------------------------------------------------------
 
-        const std::string temporary = temp_path_for(target);
-        HttpRequest request;
-        request.url = join_url(p.settings.get().url_files, path);
-        request.to_path = temporary;
-        request.limit_bytes = kTuneSizeLimit;
-        outcome.requested = true;
-        const HttpResult result =
-            p.http->fetch(request, [this](std::uint64_t, std::uint64_t) { return !fly_cancel.load(); });
-        const auto throw_away = [&] {
-            FileInfo left;
-            if (p.files->info(temporary, &left) == FileStatus::Ok) p.files->remove(temporary);
-        };
-        if (result.failure == HttpFailure::Cancelled || fly_cancel) {
-            throw_away();
-            outcome.cancelled = true;
-            return outcome;
-        }
-        if (result.failure != HttpFailure::None) {
-            throw_away();
-            return failed(message_of(result.failure));
-        }
-        // The MD5 first, so that an answer that is no tune at all is a mismatch (FIND-021); then the
-        // check of SPEC-203.
-        Bytes bytes;
-        const FileStatus read = p.files->read(temporary, kTuneSizeLimit, &bytes);
-        std::string message;
-        if (read == FileStatus::TooLarge) message = "MSG_FETCH_TOO_LARGE";
-        else if (read != FileStatus::Ok) message = "MSG_CANNOT_WRITE";
-        else if (md5_hex(bytes) != listed.md5) message = "MSG_FETCH_MISMATCH";
-        else if (!check_tune(bytes).empty()) message = check_tune(bytes);
-        if (!message.empty()) {
-            throw_away();
-            return failed(message);
-        }
-        if (safe_commit(p.files, target, FolderFlush::Ignored) != FileStatus::Ok) return failed("MSG_CANNOT_WRITE");
-        if (again) p.changed->fetched_again(path);
-        outcome.arrived = true;
-        return outcome;
+void FetchState::start_waiting(const std::string& path, FetchWhy why, std::int64_t now) {
+    play = Play::Timer;
+    play_path = path;
+    play_why = why;
+    const Millis wait = why == FetchWhy::Unattended ? limit.wait(now) : kFetchStepWaitMs;
+    const std::uint64_t waited = generation;
+    std::weak_ptr<FetchState> weak = shared_from_this();
+    timer = p.clock->call_after(wait, [weak, path, why, waited] {
+        if (std::shared_ptr<FetchState> self = weak.lock()) self->wait_over(path, why, waited);
+    });
+}
+
+// A Stepped tune's 700 ms are over, or an Unattended one's turn in the limit has come. Called without the lock.
+void FetchState::wait_over(const std::string& path, FetchWhy why, std::uint64_t waited) {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (generation != waited || play != Play::Timer || play_path != path) return;
+    timer = 0;
+    if (why == FetchWhy::Stepped && !p.gate->accepted()) {
+        ask_notice(&lock, path, why);
+        return;
     }
-
-    // --- the tune to be played, under the lock ---
-
-    // Forgets the tune to be played: its wait, its question, and its request if that is in flight. A
-    // fetch-ahead in flight is cancelled too, unless `keep` is its path; a playlist's file never is.
-    void forget_play(const std::string& keep) {
-        if (timer != 0) p.clock->cancel(timer);
-        timer = 0;
-        ++generation;
-        uncount(play_stamp);
-        play_stamp = kNoStamp;
-        if (flying && fly_why != FetchWhy::Playlist && fly_path != keep) {
-            fly_cancel = true;
-            fly_cancel_wanted_ = true;
+    std::int64_t stamp = kNoStamp;
+    if (why == FetchWhy::Unattended) {
+        const std::int64_t now = p.clock->now_ms();
+        if (!limit.allows(now)) {   // a fetch-ahead has taken the place: wait on
+            start_waiting(path, why, now);
+            return;
         }
-        play = Play::None;
-        // Fetch-aheads not yet begun belong to the tune that was playing; they go too.
-        for (const Queued& queued : aheads) {
-            if (queued.path != keep) uncount(queued.stamp);
-        }
-        aheads.erase(std::remove_if(aheads.begin(), aheads.end(), [&](const Queued& q) { return q.path != keep; }),
-                     aheads.end());
+        stamp = limit.take(now);
     }
+    queue_play(path, why, stamp, true);
+}
 
-    void queue_play(const std::string& path, FetchWhy why, std::int64_t stamp, bool tell_started) {
-        play = Play::Queued;
-        play_path = path;
-        play_why = why;
-        play_stamp = stamp;
-        // A fetch-ahead of it that has not begun is this request now.
-        for (const Queued& queued : aheads) {
-            if (queued.path == path) uncount(queued.stamp);
-        }
-        aheads.erase(std::remove_if(aheads.begin(), aheads.end(), [&](const Queued& q) { return q.path == path; }),
-                     aheads.end());
-        if (tell_started) {
-            std::shared_ptr<FetchState> self = shared_from_this();
-            p.ui->post([self, path] {
-                if (self->listener) self->listener->fetch_started(path);
-            });
-        }
-        ensure_pump();
-    }
-
-    // The notice, for a request that a key asked for (SPEC-152). Called with the lock held; unlocks it.
-    void ask_notice(std::unique_lock<std::mutex>* lock, const std::string& path, FetchWhy why) {
-        play = Play::Asking;
-        play_path = path;
-        play_why = why;
-        const std::uint64_t asked = generation;
-        std::shared_ptr<FetchState> self = shared_from_this();
-        lock->unlock();
-        p.gate->ask(
-            [self, path, why, asked] {
+// The notice, for a request that a key asked for (SPEC-152). It unlocks the lock: the gate may answer at once, and
+// the answer takes it.
+void FetchState::ask_notice(std::unique_lock<std::mutex>* lock, const std::string& path, FetchWhy why) {
+    play = Play::Asking;
+    play_path = path;
+    play_why = why;
+    const std::uint64_t asked = generation;
+    std::shared_ptr<FetchState> self = shared_from_this();
+    lock->unlock();
+    p.gate->ask(
+        [self, path, why, asked] {
+            std::lock_guard<std::mutex> again(self->mutex);
+            if (self->generation != asked || self->play != Play::Asking) return;
+            self->queue_play(path, why, kNoStamp, true);
+        },
+        [self, path, asked] {
+            {
                 std::lock_guard<std::mutex> again(self->mutex);
                 if (self->generation != asked || self->play != Play::Asking) return;
-                self->queue_play(path, why, kNoStamp, true);
-            },
-            [self, path, asked] {
-                {
-                    std::lock_guard<std::mutex> again(self->mutex);
-                    if (self->generation != asked || self->play != Play::Asking) return;
-                    self->play = Play::None;
-                }
-                self->p.ui->post([self, path] {
-                    if (self->listener) self->listener->fetch_cancelled(path);
-                });
-            });
-    }
-
-    // A Stepped tune's 700 ms are over, or an Unattended one's turn in the limit has come.
-    void wait_over(const std::string& path, FetchWhy why, std::uint64_t waited) {
-        std::unique_lock<std::mutex> lock(mutex);
-        if (generation != waited || play != Play::Timer || play_path != path) return;
-        timer = 0;
-        if (why == FetchWhy::Stepped && !p.gate->accepted()) {
-            ask_notice(&lock, path, why);
-            return;
-        }
-        std::int64_t stamp = kNoStamp;
-        if (why == FetchWhy::Unattended) {
-            const std::int64_t now = p.clock->now_ms();
-            if (!limit_allows(now)) {   // not yet after all: wait on
-                start_waiting(path, why, now);
-                return;
+                self->play = Play::None;
             }
-            stamp = count_unattended(now);
-        }
-        queue_play(path, why, stamp, true);
-    }
-
-    void start_waiting(const std::string& path, FetchWhy why, std::int64_t now) {
-        play = Play::Timer;
-        play_path = path;
-        play_why = why;
-        Millis wait = kFetchStepWaitMs;
-        if (why == FetchWhy::Unattended) {
-            forget_old(now);
-            wait = unattended.empty() ? 0 : unattended.front() + 60 * 1000 - now;
-            if (wait < 1) wait = 1;
-        }
-        const std::uint64_t waited = generation;
-        std::weak_ptr<FetchState> weak = shared_from_this();
-        timer = p.clock->call_after(wait, [weak, path, why, waited] {
-            if (std::shared_ptr<FetchState> self = weak.lock()) self->wait_over(path, why, waited);
+            self->p.ui->post([self, path] {
+                if (self->listener) self->listener->fetch_cancelled(path);
+            });
         });
-    }
+}
 
-    bool fly_cancel_wanted_ = false;   // the fetch in flight was cancelled by the UI thread, not taken over
-};
+// ---- Changing one's mind -----------------------------------------------------------------------------------------
+
+void Fetcher::cancel_play() {
+    FetchState& s = *impl_->state;
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.end_wait();
+    if (s.play == FetchState::Play::Flying && s.flying && s.fly_path == s.play_path) s.cancel_flight();
+    s.play = FetchState::Play::None;
+}
+
+void Fetcher::cancel_playlist() {
+    std::lock_guard<std::mutex> lock(impl_->state->mutex);
+    impl_->state->playlist.clear();
+}
+
+void FetchState::end_wait() {
+    if (timer != 0) p.clock->cancel(timer);
+    timer = 0;
+    ++generation;
+    limit.give_back(play_stamp);
+    play_stamp = kNoStamp;
+}
+
+void FetchState::cancel_flight() {
+    fly_cancel = true;
+    fly_unwanted = true;
+}
+
+// Forgets the tune to be played: its wait, its question, and its request if that is in flight. The fetch-aheads
+// belong to the tune that was playing, and go too, unless `keep` is their path. A playlist's file never does.
+void FetchState::forget_play(const std::string& keep) {
+    end_wait();
+    if (flying && fly_why != FetchWhy::Playlist && fly_path != keep) cancel_flight();
+    play = Play::None;
+    drop_aheads([&keep](const Queued& q) { return q.path != keep; });
+}
+
+template <typename Which>
+void FetchState::drop_aheads(Which which) {
+    for (const Queued& queued : aheads) {
+        if (which(queued)) limit.give_back(queued.stamp);
+    }
+    aheads.erase(std::remove_if(aheads.begin(), aheads.end(), which), aheads.end());
+}
+
+// ---- On the fetch worker -----------------------------------------------------------------------------------------
+
+void FetchState::ensure_pump() {
+    if (pump_posted) return;
+    pump_posted = true;
+    p.fetch_worker->post([self = shared_from_this()] { self->pump(); });
+}
+
+// Called without the lock.
+void FetchState::pump() {
+    // Whatever comes, the pump is never left marked as posted, nor a fetch as in flight: that would stop
+    // every fetch after it (A8).
+    struct Ended {
+        explicit Ended(FetchState* of) : s(of) {}
+        ~Ended() {
+            if (clean) return;
+            std::lock_guard<std::mutex> lock(s->mutex);
+            s->pump_posted = false;
+            s->flying = false;
+            if (s->play == Play::Flying) s->play = Play::None;
+        }
+        FetchState* s;
+        bool clean = false;
+    } ended(this);
+    std::string path;
+    while (take_next(&path)) {
+        // A fetch that throws (a seam that fails in a way it does not report) has failed, and is told so.
+        FetchOutcome outcome;
+        try {
+            outcome = hvsc_detail::fetch_tune(p, path, fly_cancel);
+        } catch (...) {
+            outcome = FetchOutcome();
+            outcome.message = "MSG_CANNOT_WRITE";
+        }
+        finished(path, outcome);
+    }
+    ended.clean = true;
+}
+
+// The next fetch, which is in flight from here on: the tune to be played, then the fetch-aheads, then the files of
+// "Fetch missing". False if there is none; the pump is then over, and that is marked under the same lock, so that no
+// request falls between. Called without the lock.
+bool FetchState::take_next(std::string* path) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (play == Play::Queued) {
+        *path = play_path;
+        fly_why = play_why;
+        fly_stamp = play_stamp;
+        play_stamp = kNoStamp;
+        play = Play::Flying;
+    } else if (!aheads.empty() || !playlist.empty()) {
+        fly_why = !aheads.empty() ? FetchWhy::Ahead : FetchWhy::Playlist;
+        std::deque<Queued>& from = !aheads.empty() ? aheads : playlist;
+        *path = from.front().path;
+        fly_stamp = from.front().stamp;
+        from.pop_front();
+    } else {
+        pump_posted = false;
+        return false;
+    }
+    flying = true;
+    fly_path = *path;
+    fly_cancel = false;
+    return true;
+}
+
+// After a fetch: what is remembered, what is told, and to whom. Called without the lock.
+void FetchState::finished(const std::string& path, const FetchOutcome& outcome) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const FetchWhy why = fly_why;
+    const bool was_play = play == Play::Flying && play_path == path;
+    const bool unwanted = std::exchange(fly_unwanted, false);
+    flying = false;
+    if (!outcome.requested) limit.give_back(fly_stamp);
+    fly_stamp = kNoStamp;
+    if (outcome.cancelled) {
+        // Taken over after it had been cancelled: the tune to be played is asked for again.
+        if (was_play) play = unwanted ? Play::None : Play::Queued;
+        return;
+    }
+    if (was_play) play = Play::None;
+    if (outcome.message.empty()) {
+        present.insert(path);
+        ahead_failed.erase(path);
+        p.ui->post([self = shared_from_this(), path, why, arrived = outcome.arrived] {
+            if (arrived && self->p.arrivals) self->p.arrivals->tune_arrived(path);
+            if (self->listener) self->listener->fetched(path, why);
+        });
+        return;
+    }
+    if (why == FetchWhy::Ahead) ahead_failed[path] = outcome.message;
+    if ((why == FetchWhy::Ahead || why == FetchWhy::Unattended) && rests_after(outcome.message)) {
+        rest_until = p.clock->now_ms() + kFetchRestMs;
+    }
+    p.ui->post([self = shared_from_this(), path, why, message = outcome.message] {
+        if (self->listener) self->listener->fetch_failed(path, why, message);
+    });
+}
+
+// ---- The fetcher itself, and what it can be asked ----------------------------------------------------------------
 
 Fetcher::Fetcher(const FetcherParts& parts) : impl_(new Impl) {
     impl_->state = std::make_shared<FetchState>();
@@ -436,131 +495,12 @@ void Fetcher::set_listener(FetchListener* listener) {
     impl_->state->listener = listener;
 }
 
-FetchAnswer Fetcher::request(const std::string& path, FetchWhy why) {
-    FetchState& s = *impl_->state;
-    std::unique_lock<std::mutex> lock(s.mutex);
-    const std::int64_t now = s.p.clock->now_ms();
-
-    if (why == FetchWhy::Playlist) {
-        s.playlist.push_back({path, kNoStamp});
-        s.ensure_pump();
-        return FetchAnswer::Fetching;
-    }
-
-    if (why == FetchWhy::Ahead) {
-        if (s.present.count(path) > 0) return FetchAnswer::Present;
-        if (s.flying && s.fly_path == path) return FetchAnswer::Fetching;
-        if ((s.play == FetchState::Play::Queued || s.play == FetchState::Play::Flying) && s.play_path == path) {
-            return FetchAnswer::Fetching;
-        }
-        for (const FetchState::Queued& queued : s.aheads) {
-            if (queued.path == path) return FetchAnswer::Fetching;
-        }
-        if (!s.p.gate->accepted()) return FetchAnswer::NoticeNeeded;
-        if (now < s.rest_until) return FetchAnswer::Resting;
-        if (!s.limit_allows(now)) return FetchAnswer::OverLimit;
-        s.ahead_failed.erase(path);
-        s.aheads.push_back({path, s.count_unattended(now)});
-        s.ensure_pump();
-        return FetchAnswer::Fetching;
-    }
-
-    // The tune to be played. The one before it is forgotten, unless it is this one.
-    if (s.present.count(path) > 0) {
-        s.forget_play("");
-        return FetchAnswer::Present;
-    }
-    if (s.flying && s.fly_path == path && s.fly_why != FetchWhy::Playlist) {
-        // Taken over: the request in flight is this tune's, and what it comes to is told as `why`.
-        s.forget_play(path);
-        s.fly_cancel = false;
-        s.fly_cancel_wanted_ = false;
-        s.fly_why = why;
-        s.play = FetchState::Play::Flying;
-        s.play_path = path;
-        s.play_why = why;
-        return FetchAnswer::Fetching;
-    }
-    if (why == FetchWhy::Unattended) {
-        const auto failed = s.ahead_failed.find(path);
-        if (failed != s.ahead_failed.end()) {
-            s.forget_play("");
-            return FetchAnswer::Failed;
-        }
-        if (!s.p.gate->accepted()) {
-            s.forget_play("");
-            return FetchAnswer::NoticeNeeded;
-        }
-        if (now < s.rest_until) {
-            s.forget_play("");
-            return FetchAnswer::Resting;
-        }
-    }
-    s.forget_play(path);
-
-    switch (why) {
-        case FetchWhy::Unattended: {
-            // A fetch-ahead of this tune that has not begun becomes its request, with its place in the limit.
-            const auto ahead = std::find_if(s.aheads.begin(), s.aheads.end(),
-                                            [&](const FetchState::Queued& q) { return q.path == path; });
-            if (ahead != s.aheads.end()) {
-                const std::int64_t stamp = ahead->stamp;
-                s.aheads.erase(ahead);
-                s.queue_play(path, why, stamp, false);
-                return FetchAnswer::Fetching;
-            }
-            if (!s.limit_allows(now)) {
-                s.start_waiting(path, why, now);
-                return FetchAnswer::Waiting;
-            }
-            s.queue_play(path, why, s.count_unattended(now), false);
-            return FetchAnswer::Fetching;
-        }
-        case FetchWhy::Stepped:
-            s.start_waiting(path, why, now);
-            return FetchAnswer::Waiting;
-        default:   // Chosen
-            if (!s.p.gate->accepted()) {
-                s.ask_notice(&lock, path, why);
-                return FetchAnswer::AskingNotice;
-            }
-            s.queue_play(path, why, kNoStamp, false);
-            return FetchAnswer::Fetching;
-    }
-}
-
-void Fetcher::cancel_play() {
-    FetchState& s = *impl_->state;
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (s.timer != 0) s.p.clock->cancel(s.timer);
-    s.timer = 0;
-    ++s.generation;
-    s.uncount(s.play_stamp);
-    s.play_stamp = kNoStamp;
-    if (s.play == FetchState::Play::Flying && s.flying && s.fly_path == s.play_path) {
-        s.fly_cancel = true;
-        s.fly_cancel_wanted_ = true;
-    }
-    s.play = FetchState::Play::None;
-}
-
-void Fetcher::cancel_playlist() {
-    std::lock_guard<std::mutex> lock(impl_->state->mutex);
-    impl_->state->playlist.clear();
-}
-
 bool Fetcher::fetching(const std::string& path) const {
     const FetchState& s = *impl_->state;
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.flying && s.fly_path == path && !s.fly_cancel) return true;
     if (s.play != FetchState::Play::None && s.play_path == path) return true;
-    for (const FetchState::Queued& queued : s.aheads) {
-        if (queued.path == path) return true;
-    }
-    for (const FetchState::Queued& queued : s.playlist) {
-        if (queued.path == path) return true;
-    }
-    return false;
+    return has(s.aheads, path) || has(s.playlist, path);
 }
 
 std::string Fetcher::ahead_failure(const std::string& path) const {
