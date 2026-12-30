@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the HVSC area's files share, and nothing outside them uses: a copy through SPEC-132's safe write,
-// the clearing of a folder, and SPEC-140's steps 2 to 6, which a set-up and an update (SPEC-148) both run.
-// Private to src/core/{hvsc_setup,releases,fetch_tune,complete_download}.cpp.
+// What the files that get HVSC share, and nothing outside them uses: the names of HVSC's documents, a copy through
+// SPEC-132's safe write, the clearing of a folder, and a few small sums. Private to src/core.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
 
-#include "spz/executor.h"
 #include "spz/files.h"
-#include "spz/http.h"
-#include "spz/hvsc_setup.h"
-#include "spz/job.h"
-#include "spz/types.h"
 
 namespace spz {
 namespace hvsc_detail {
@@ -33,22 +28,14 @@ FileStatus copy_safely(Files* files, const std::string& from, const std::string&
 // Removes a folder and everything in it, without following links. Ok if it was not there.
 FileStatus remove_tree(Files* files, const std::string& folder);
 
-// How SPEC-140's steps 2 to 6 ended.
-struct SetupOutcome {
-    int failed_step = 0;     // 0: they ended well
-    bool stopped = false;    // "Stop": failed_step is the step it was in
-    int release = 0;         // the release the new hv_sids.txt names
-    Room room;               // for a failure in step 2
-};
+const std::uint64_t kMiB = 1024ull * 1024ull;
 
-// Runs SPEC-140's steps 2 to 6 on the worker it is called on, reporting each step to `jobs` and looking
-// at its stop between steps and in the downloads. Downloads into a new folder in `cache`, which is gone
-// again when this returns. What was in the root is untouched unless it ends well.
-SetupOutcome run_setup_steps(Files* files, HttpClient* http, Jobs* jobs, const std::string& url_files,
-                             const std::string& root, const std::string& cache);
+// The sum, or the highest number there is when it does not fit: a size that somebody else gave is never made small
+// by adding to it.
+std::uint64_t add_saturating(std::uint64_t a, std::uint64_t b);
 
-// On the UI thread: ends the job and tells how it ended, by the notices and the listener of SPEC-140.
-void tell_setup_outcome(const SetupOutcome& outcome, Jobs* jobs, NoticeSink* notices, HvscListener* listener);
+// A decimal number of at most 20 digits that fits in 64 bits, and nothing beside it. False for any other text.
+bool parse_size(const std::string& text, std::uint64_t* out);
 
 // The words of a notice, for NoticeSink::raise.
 std::map<std::string, std::string> words(const std::string& name, std::uint64_t value);
