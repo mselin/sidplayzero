@@ -122,6 +122,7 @@ Rules for working here:
 - Step 5's other four, with WERROR: unit 1921, simulator 498, integration 327 passed, 0 not in order, before `main` with
   FIND-042's change was merged in. They do as `main`'s do in 55,805 scenarios (each file operation failing, a stop or
   a kill at each event), with the same log and the same files left; sanitizers clean.
+- FIND-043's change, with WERROR: unit 1925, simulator 500, integration 328 passed, 0 not in order.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
