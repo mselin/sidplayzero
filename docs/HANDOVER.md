@@ -23,10 +23,11 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
 3. Sound: `software_backend`, `engine_choice`, `queue`, `shuffle`, `tune`, `volume`; in `src/platform`, the engine and
    the sound output. **Done**: PRs #25 and #26 (`f87d902`). `software_backend` stays one file, since
    `tests/unit/test_play_structure.py` names its files.
-4. The collection: `listing`, `collection`, then `index`, `search`, `browser_model`, `stil`. The first two:
-   **done**, PR #27 (`1cf9862`); `listing` is now `listing_build` and `listing`, with the layout in `listing_file.h`.
-   The other four are on the branch `literate-collection-rest`; `index` is now `index`, `index_file` and `search_text`.
-5. Getting HVSC: `fetcher`, `hvsc_setup`, `complete_download`, `download_resume`, `releases`, `job`, `curl_http`.
+4. The collection: `listing`, `collection`, then `index`, `search`, `browser_model`, `stil`. **Done**. The first two:
+   PR #27 (`1cf9862`); `listing` is now `listing_build` and `listing`, with the layout in `listing_file.h`.
+   The other four: PR #29 (`5d4d1bd`); `index` is now `index`, `index_file` and `search_text`.
+5. Getting HVSC: `fetcher`, `job`, `curl_http`, then `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
+   The first three are on the branch `literate-hvsc`; the fetching of one tune is now `fetch_tune`.
 6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
@@ -111,6 +112,9 @@ Rules for working here:
   database of 58,340 tunes and 3,000 damaged files. The first simulator run had one failure, the race under "Next".
 - Step 4, the other four, with WERROR: the same counts, 0 not in order. `index.bin`, searches, the browser's model and
   the STIL notes are the same as `main`'s on a made-up collection of some 13,000 tunes and 40,000 damaged index files.
+- Step 5, `fetcher`, `job` and `curl_http`, with WERROR: unit 1921 passed, simulator 498 passed, 0 not in order.
+  Integration, run twice: 326 of 327 passed each time, with another test failing each time, by the second race under
+  "Next". The fetcher and the HTTP client do as `main`'s do, over random events and 518 requests of a local server.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
@@ -129,7 +133,7 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 5 of the plan, getting HVSC, once the pull request of `literate-collection-rest` is merged.
+Step 5 of the plan, the second half: `hvsc_setup`, `complete_download`, `download_resume`, `releases`.
 
 A race in the simulator's own hook, on `main` too: `stop_app()` in `src/app/hooks/script.cpp` lets a held file
 operation go before the app has told its workers to stop, so `keep_exit_drops_work.script` fails now and then with
@@ -137,6 +141,11 @@ operation go before the app has told its workers to stop, so `keep_exit_drops_wo
 itself has the same gap: `App::shut_down()` stops its parts before its workers, so a job that waits can still start
 in between, which SPEC-201 says is dropped. Mending it changes what the app does at exit, so it waits for the owner's
 word and a finding; the test stays as it is.
+
+A second race, in how the simulator's tests wait, on `main` too: `App::settled()` looks at the message queue before the
+workers, so a message posted in between is missed, and a script goes on before the app's start is done. Under the
+thread sanitizer and load about 1 start in 500 fails so (13 of 6,857 on `main`). With the workers looked at first,
+twice, and the messages last, none of 14,504 did. That change is not made yet: it waits for the owner's word.
 
 miniaudio is now 0.11.26 (FIND-040): the next sitting on the device has to say
 that sound still comes out and comes back after an output is lost, before FIND-040 is closed.

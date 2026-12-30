@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the HVSC area's files share, and nothing outside them uses: a copy through SPEC-132's safe write,
 // the clearing of a folder, and SPEC-140's steps 2 to 6, which a set-up and an update (SPEC-148) both run.
-// Private to src/core/{hvsc_setup,releases,fetcher,complete_download}.cpp.
+// Private to src/core/{hvsc_setup,releases,fetch_tune,complete_download}.cpp.
 #pragma once
 
 #include <cstdint>
