@@ -183,13 +183,21 @@ private:
     IndexHeader present_header() const;
     std::string place(const std::string& path) const;
     bool listed(const std::string& path) const;
-    bool walk(const std::string& folder, bool deep, std::vector<OnDevice>* out) const;   // false: `folder` could not be listed
+    // The tunes of a folder on the device, in order of path, and with `deep` those of its folders. False: `folder`
+    // could not be listed.
+    bool walk(const std::string& folder, bool deep, std::vector<OnDevice>* out) const;
     // Merges what is on the device with the records `in_scope` says are of the part looked at, and
     // returns the tunes whose files are to be read, in order of path.
     std::vector<OnDevice> reconcile(const std::vector<OnDevice>& device,
                                     const std::function<bool(const std::string&)>& in_scope);
+    // Adds to records_ the `added` tunes of `device` that are not in it, absent for now; lock held.
+    void put_in(const std::vector<OnDevice>& device, std::size_t added);
+    void step_one(const IndexHeader& now);
+    bool step_two(const std::function<bool()>& keep_going, bool* changed, int* tunes_read);
     IndexRecord read_record(const OnDevice& tune) const;
-    void put(const IndexRecord& record, std::size_t* cursor = nullptr);   // cursor: where the last put went, to look there first
+    // Puts a record in, or in place of the one with its path. `cursor` is just after the last one put, and is looked
+    // at first.
+    void put(const IndexRecord& record, std::size_t* cursor = nullptr);
     std::size_t locate(const std::string& path) const;   // the first record not before `path`; lock held
     bool save();
 
@@ -202,7 +210,8 @@ private:
     mutable std::mutex mutex_;              // guards what follows: a search may run while a build does
     IndexHeader header_;
     std::vector<IndexEntry> records_;       // in order of path (path_comes_before)
-    std::atomic<bool> complete_{false};      // written under mutex_, read without it: complete() never waits for a search (SPEC-162 holds mutex_ up to 2 s)
+    std::atomic<bool> complete_{false};     // written under mutex_, read without it: complete() never waits for a
+                                            // search, which holds mutex_ for up to 2 s (SPEC-162)
     bool loaded_ = false;                   // load() has been tried
     bool have_file_ = false;                // and found an index that fits this build's format
 

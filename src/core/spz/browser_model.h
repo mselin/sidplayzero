@@ -97,13 +97,14 @@ public:
     void tune_changed(const std::string& path);
 
 private:
-    struct Kept {                 // one of the last folders listed (SPEC-043)
-        FolderListing listing;
-    };
     void ask(const std::string& folder, bool have_kept, std::int64_t kept_s, std::int32_t kept_ns);
     void arrived(std::uint64_t request, FolderListing listing, bool unchanged);
     void keep(const FolderListing& listing);
-    Kept* kept(const std::string& folder);
+    // One of the last folders listed, now the most recently used; nullptr if it is not among them.
+    const FolderListing* kept(const std::string& folder);
+    void forget(const std::string& folder);
+    const FolderEntry* highlighted() const;   // nullptr if no entry is
+    void move_to(int row);                    // or as near as there is a row
     void place_highlight(const std::string& wanted);
     void remember_highlight();
     void changed();
@@ -123,9 +124,9 @@ private:
     std::string wanted_;                  // the entry to highlight when the rows arrive
     int highlight_ = -1;
     int rows_on_screen_ = 6;
-    std::list<Kept> kept_;                // the most recently used first
+    std::list<FolderListing> kept_;       // the most recently used first
     std::map<std::string, std::string> last_highlight_;   // folder -> name of the entry last highlighted in it
-    Lifetime lifetime_;                 // for jobs that come back after the model is gone
+    Lifetime lifetime_;                   // for jobs that come back after the model is gone
 };
 
 }  // namespace spz

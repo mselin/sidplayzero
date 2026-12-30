@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Searching (SPEC-162, SPEC-164): one pass over the index.
+// Searching (SPEC-162, SPEC-164): one pass over the index, comparing bytes.
+//
+// There is no table of words. A table would take memory, which is short (FIND-033), and work at every tune that
+// comes or goes; one pass over the search texts is allowed 2 s and needs neither. What makes it a plain comparison
+// is done beforehand, in search_text.cpp.
+//
+// The pass holds the index's lock from beginning to end, so what it finds is one state of the index.
 #include "spz/search.h"
 
 #include <algorithm>
@@ -7,6 +13,23 @@
 #include <string_view>
 
 namespace spz {
+
+// ---- What the user typed -----------------------------------------------------------------------------------------
+
+std::vector<std::string> query_words(const std::string& query) {
+    const std::string text = search_text(query, "", "", "");
+    std::vector<std::string> words;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find(' ', start);
+        if (end == std::string::npos) end = text.size();
+        if (end > start) words.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return words;
+}
+
+// ---- Whether a tune fits -----------------------------------------------------------------------------------------
 
 namespace {
 
@@ -41,18 +64,7 @@ bool SearchFilter::is_set() const {
     return model != SidModel::FromTune || clock != C64Clock::FromTune || first_year != 0 || last_year != 0;
 }
 
-std::vector<std::string> query_words(const std::string& query) {
-    const std::string text = search_text(query, "", "", "");
-    std::vector<std::string> words;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = text.find(' ', start);
-        if (end == std::string::npos) end = text.size();
-        if (end > start) words.push_back(text.substr(start, end - start));
-        start = end + 1;
-    }
-    return words;
-}
+// ---- The pass ----------------------------------------------------------------------------------------------------
 
 SearchResults search(const Index& index, const std::string& query, const SearchFilter& filter) {
     SearchResults results;
@@ -66,21 +78,19 @@ SearchResults search(const Index& index, const std::string& query, const SearchF
     const Millis start = index.clock_->now_ms();
     const std::size_t count = index.records_.size();
     for (std::size_t i = 0; i < count; ++i) {
+        // The clock is asked once in 256 records.
         if ((i & 255u) == 0 && i > 0 && index.clock_->now_ms() - start > kSearchLimitMs) {
             results.cut_short = true;
             break;
         }
         const IndexEntry& record = index.records_[i];
-        bool all = true;
-        for (const std::string& word : words) {
-            if (!begins_a_word(record.search_text(), word)) {
-                all = false;
-                break;
-            }
-        }
+        const bool all = std::all_of(words.begin(), words.end(), [&record](const std::string& word) {
+            return begins_a_word(record.search_text(), word);
+        });
         if (!all || !fits(record, filter)) continue;
         ++results.total;
-        if (static_cast<int>(results.hits.size()) < kMaxSearchHits) results.hits.push_back(SearchHit{std::string(record.path()), record.present()});
+        if (static_cast<int>(results.hits.size()) == kMaxSearchHits) continue;   // counted all the same
+        results.hits.push_back(SearchHit{std::string(record.path()), record.present()});
     }
     return results;
 }
