@@ -139,20 +139,22 @@ brief the project started from, so the findings below are raised against that br
   is gone from `.grype.yaml`.
 - Status: open until sound has been heard on the device with it
 
-### FIND-043 The complete download moves files even if its marker could not be written
+## Closed
+
+### FIND-043 The complete download moved files even if its marker could not be written
 - Phase: 5, implementation (found while `complete_download` was rewritten as literate source, 30 December 2026)
-- Observed: the job does not look at whether `install.state` was written (`CompleteDownload::Impl::mark`). If the
-  write fails as step 7 begins, the marker still names step 6. If the app is then killed during the move, or step 7
-  fails and the app is started again, the next start does what a marker of step 6 asks for: it deletes the staging
+- Observed: the job did not look at whether `install.state` was written (`CompleteDownload::Impl::mark`). If the
+  write failed as step 7 began, the marker still named step 6. If the app was then killed during the move, or step 7
+  failed and the app was started again, the next start did what a marker of step 6 asks for: it deleted the staging
   folder and the marker. Tried with the fakes, killed after some renames: the collection was left part old and part
   new, the job was not taken up again, and no notice told of it. The user's own files were untouched. The code
-  before the rewrite does the same.
+  before the rewrite did the same.
 - Concerns: SPEC-144, whose oracle says that the program killed during step 7 and started again ends with the same tree
-- Resolution so far: none. Proposed: when the marker of step 7 cannot be written, nothing is moved, and the job fails as
-  in step 6.
-- Status: open. It waits for the owner
-
-## Closed
+- Resolution: nothing is moved until the marker of step 7 is written. If it cannot be, the job fails in step 6, with that
+  step's clean-up and notice, and the collection is as it was. A run taken up again goes on without a new marker, since
+  the one it was taken up by already names step 7 or 8. SPEC-144 and its oracle say so, and
+  `tests/unit/hvsc_download_test.cpp` has the test.
+- Status: closed. The owner approved the change on 30 December 2026
 
 ### FIND-042 A job that waits on a worker could still start while the app was leaving
 - Phase: 5, implementation (found by a test that failed once in a while, 27 December 2026)
