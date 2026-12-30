@@ -482,14 +482,17 @@ void App::pump() {
 }
 
 bool App::settled() const {
-    if (!ui_.empty() || dirty_) return false;
-    if (!panel_ && !help_open_ && !after_overlay_.empty()) return false;
-    for (const Worker* worker : {&quick_, &save_, &fetch_, &long_}) {
-        if (worker->idle()) continue;
-        // A job that waits for the fake clock, or for an answer a fake holds back, counts as settled.
-        if (!(seams_.held && worker->running() && seams_.held(worker->id()))) return false;
+    // The workers before the messages: a worker posts what it found before it is idle, so once all are idle every
+    // message is in the queue. Twice, since one worker may hand work to another that was looked at before it.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const Worker* worker : {&quick_, &save_, &fetch_, &long_}) {
+            if (worker->idle()) continue;
+            // A job that waits for the fake clock, or for an answer a fake holds back, counts as settled.
+            if (!(seams_.held && worker->running() && seams_.held(worker->id()))) return false;
+        }
     }
-    return true;
+    if (!ui_.empty() || dirty_) return false;
+    return panel_ || help_open_ || after_overlay_.empty();
 }
 
 // ---- drawing -----------------------------------------------------------------------------------------------
