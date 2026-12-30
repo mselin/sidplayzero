@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPEC-131, SPEC-135, SPEC-202: what the app does at start with what it kept.
+// What the app does at start with what it kept (SPEC-131, SPEC-135, SPEC-202).
+//
+// Between two runs anything may have changed: the card is moved, a folder is renamed, a playlist edited. So what is
+// remembered is a wish and not a fact. Each part here looks for what was meant, falls back to the nearest thing that is
+// still there, and tells nobody: the browser to a parent folder, the queue to the entry alone.
 #include "spz/keep_start.h"
 
 #include "spz/path_text.h"
 #include "spz/safe_file.h"
 
 namespace spz {
+
+// ---- Where the browser opens -------------------------------------------------------------------------------------
 
 namespace {
 
@@ -39,6 +45,50 @@ bool folder_is_there(const std::string& folder, Files* files, const std::string&
     return false;
 }
 
+}  // namespace
+
+BrowserPlace browser_place_at_start(const State& state, Files* files, const std::string& root, const Listing* listing) {
+    BrowserPlace place;
+    place.folder = "/";
+    if (!is_plain_folder(state.browser_folder)) return place;
+    place.folder = state.browser_folder;
+    while (place.folder != "/" && !folder_is_there(place.folder, files, root, listing)) {
+        place.folder = path_text::collection_parent(place.folder);
+    }
+    if (place.folder == state.browser_folder) place.entry = state.browser_entry;
+    return place;
+}
+
+// ---- What the player gets back -----------------------------------------------------------------------------------
+
+namespace {
+
+// The queue made again from its source; empty when that is a search, or is gone.
+std::vector<Entry> queue_again(const State& state, QueueSources* sources) {
+    std::vector<Entry> queue;
+    bool made = false;
+    if (state.queue_kind == "folder") made = sources->folder_tunes(state.queue_source, &queue);
+    else if (state.queue_kind == "playlist") made = sources->playlist_entries(state.queue_source, &queue);
+    if (!made) queue.clear();
+    return queue;
+}
+
+// The current entry's place in the queue, counted from 1; 0 if it is not in it. The remembered place, if it still holds
+// that tune. Else the source has changed since, and it is the first place with the same tune and subtune, or the first
+// with the same tune.
+int place_in(const std::vector<Entry>& queue, const Entry& current, int remembered) {
+    const auto size = static_cast<int>(queue.size());
+    const auto at = [&queue](int place) -> const Entry& { return queue[static_cast<std::size_t>(place - 1)]; };
+    if (remembered >= 1 && remembered <= size && at(remembered).path == current.path) return remembered;
+    for (int place = 1; place <= size; ++place) {
+        if (at(place) == current) return place;
+    }
+    for (int place = 1; place <= size; ++place) {
+        if (at(place).path == current.path) return place;
+    }
+    return 0;
+}
+
 // Where a remembered entry's file is: under the root for a collection path, or the path of a "file://" one.
 std::string file_of(const std::string& path, const std::string& root) {
     const std::string scheme = "file://";
@@ -48,42 +98,12 @@ std::string file_of(const std::string& path, const std::string& root) {
 
 }  // namespace
 
-BrowserPlace browser_place_at_start(const State& state, Files* files, const std::string& root, const Listing* listing) {
-    BrowserPlace place;
-    place.folder = "/";
-    if (!is_plain_folder(state.browser_folder)) return place;
-    std::string folder = state.browser_folder;
-    while (folder != "/" && !folder_is_there(folder, files, root, listing)) folder = path_text::collection_parent(folder);
-    place.folder = folder;
-    if (folder == state.browser_folder) place.entry = state.browser_entry;
-    return place;
-}
-
 bool restore_player(const State& state, QueueSources* sources, PlayerAtStart* player) {
     if (state.current_path.empty()) return false;
     const Entry current{state.current_path, state.current_subtune, ""};
-    std::vector<Entry> queue;
-    bool made = false;
-    if (state.queue_kind == "folder") made = sources->folder_tunes(state.queue_source, &queue);
-    else if (state.queue_kind == "playlist") made = sources->playlist_entries(state.queue_source, &queue);
-    int place = 0;
-    if (made && !queue.empty()) {
-        const auto size = static_cast<int>(queue.size());
-        const int remembered = state.queue_place;
-        if (remembered >= 1 && remembered <= size && queue[static_cast<std::size_t>(remembered - 1)].path == current.path) {
-            place = remembered;
-        } else {
-            // The queue's source has changed since: the current entry's place in it now, if it has one.
-            for (int i = 0; i < size && place == 0; ++i) {
-                if (queue[static_cast<std::size_t>(i)] == current) place = i + 1;
-            }
-            for (int i = 0; i < size && place == 0; ++i) {
-                if (queue[static_cast<std::size_t>(i)].path == current.path) place = i + 1;
-            }
-        }
-    }
+    std::vector<Entry> queue = queue_again(state, sources);
+    int place = place_in(queue, current, state.queue_place);
     if (place == 0) {
-        // A search, a source that is gone, or one that no longer holds the entry: the entry alone.
         queue = {current};
         place = 1;
     }
@@ -100,6 +120,8 @@ bool resume_at_start(const Settings& settings, const State& state, Files* files,
     player->play_current();
     return true;
 }
+
+// ---- After being killed ------------------------------------------------------------------------------------------
 
 CleanedUp clean_up_at_start(Files* files, const Clock* clock, const Folders& folders) {
     CleanedUp cleaned;
