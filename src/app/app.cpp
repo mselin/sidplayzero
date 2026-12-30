@@ -102,14 +102,19 @@ App::App(const Seams& seams)
 App::~App() { shut_down(); }
 
 void App::leave() {
-    if (!leaving_) asked_to_leave_ms_ = seams_.clock->now_ms();
+    if (leaving_) return;
     leaving_ = true;
+    asked_to_leave_ms_ = seams_.clock->now_ms();
+    // SPEC-201: what waits on a worker is dropped, but for the saves and the brightness, and nothing more starts.
+    // Now, and not when the workers are stopped: the sound and state.ini come before that, and a worker that
+    // ended its job meanwhile would take the next (FIND-042).
+    for (Worker* worker : {&quick_, &fetch_, &long_}) worker->only_kept_jobs();
 }
 
 void App::shut_down() {
     if (shut_down_) return;
     shut_down_ = true;
-    if (asked_to_leave_ms_ < 0) asked_to_leave_ms_ = seams_.clock->now_ms();
+    leave();
     // SPEC-201: stop taking keys (nothing more is read once this has begun); then the sound, the screen's
     // brightness, state.ini and the outside world's waits.
     for (auto& each : every_) {

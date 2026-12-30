@@ -47,6 +47,10 @@ public:
     // settings and the state, SPEC-201). Every other job that waits at exit is dropped.
     Executor* kept() { return &kept_; }
 
+    // From here on only the kept jobs start: those that wait besides are dropped, and later posts of others
+    // too. The job that runs goes on, and nothing waits for it. The app calls this when it is asked to leave,
+    // which is some time before it can stop the worker (SPEC-201, FIND-042).
+    void only_kept_jobs();
     // Lets the job that runs finish, drops those that wait (but runs the kept ones), and joins the
     // thread. Later posts are dropped. Called on the worker's own thread (by a job of its own), it only
     // asks the thread to end after that job: a thread cannot wait for itself.
@@ -71,6 +75,9 @@ private:
         Worker* worker;
     };
     void add(Job job, bool first);
+    // Takes the jobs that are not kept out of the queue. Called with the lock held; the caller lets them go
+    // without it, since what they hold may do anything as it goes.
+    std::deque<Job> drop_unkept();
     void loop();
 
     std::string name_;
@@ -80,6 +87,7 @@ private:
     std::deque<Job> jobs_;
     bool running_ = false;
     bool stopping_ = false;
+    bool only_kept_ = false;   // only_kept_jobs() was called
     std::thread thread_;
     std::thread::id id_;
 };
