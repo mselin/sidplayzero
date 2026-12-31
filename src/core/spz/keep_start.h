@@ -75,7 +75,7 @@ struct CleanedUp {
 };
 
 // The first thing the workers do at start: removes the temporary files (spz/safe_file.h) from the app's own
-// four folders, and from the cache folder the partial downloads that are 7 days old. A folder that is not
+// folders, and from the cache folder the partial downloads that are 7 days old. A folder that is not
 // there yet is not made. (Temporary files in the collection's folders go as each folder is listed.)
 CleanedUp clean_up_at_start(Files* files, const Clock* clock, const Folders& folders);
 

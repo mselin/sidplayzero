@@ -31,7 +31,8 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
    The first three are merged (PR #30); the fetching of one tune is now `fetch_tune`. The other four:
    PR #33 (`d0e93d4`); with them came `hvsc_files.cpp`, `setup_steps`, `archive_check`, `install_marker`,
    `collection_move` and `changed_paths`.
-6. What is kept: settings, state, playlists, importers, favourites, `safe_file`, `real_files`.
+6. What is kept: `safe_file`, `real_files`, settings, state and `keep_start` are on the branch `literate-kept`; with
+   them came `keep_lines.cpp` and `settings_values`. Then playlists, importers, favourites.
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
 9. The composition: `src/app`, then `src/app/hooks`.
@@ -63,7 +64,7 @@ Where each phase stands:
   order: 1 check passed, 1 failed as intended, 0 not in order.
 
 Findings and test state:
-- Findings: up to FIND-043. FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
+- Findings: up to FIND-044. FIND-044 (a faulty settings file without a copy), FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
   line: present tunes, key script, the rest) are open for the owner. Open: FIND-007 (USBSID-Pico: GPL-2-only
   driver files, part `usbsid` kept out), FIND-035 (two budgets not measured) and FIND-036 (step 5's answer
   against the app's record); `docs/findings.md`, "Open".
@@ -123,6 +124,8 @@ Rules for working here:
   FIND-042's change was merged in. They do as `main`'s do in 55,805 scenarios (each file operation failing, a stop or
   a kill at each event), with the same log and the same files left; sanitizers clean.
 - FIND-043's change, with WERROR: unit 1925, simulator 500, integration 328 passed, 0 not in order.
+- Step 6's first half, with WERROR: unit 1925, simulator 500, integration 328 passed, 0 not in order. It does as `main`
+  does over 4.5 million logged events (random files, failing operations, a real file system); sanitizers clean.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
@@ -141,7 +144,7 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 6 of the plan: what is kept.
+Step 6 of the plan, the second half: playlists, importers, favourites. FIND-044 waits for the owner's word on its mending.
 
 FIND-043 is mended: the complete download moves nothing until its marker names step 7.
 

@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The real file system (SPEC-021): Files over POSIX calls.
+//
+// The paths come from settings, playlists and the collection, so what is at one may be anything. Two rules hold for
+// every file that is opened here. It is opened without waiting and looked at before it is used, so that a FIFO or a
+// device in a file's place is refused and cannot hold a worker for ever. And it is the open file that is looked at, not
+// its path, which could be another file by then.
+//
+// Every call that fails gives what `errno` says, as one of the few answers the app can do something with. Nothing is
+// kept between calls, which is why several threads may use it at once.
 #include "platform/real_files.h"
 
 #include <dirent.h>
@@ -10,6 +19,7 @@
 
 #include <cerrno>
 #include <memory>
+#include <utility>
 
 namespace spz::platform {
 
@@ -29,19 +39,23 @@ FileStatus from_errno(int error) {
     }
 }
 
+// ---- Opening a file without being held by it ---------------------------------------------------------------------
+
 // A file descriptor that is closed when it goes.
 class Fd {
 public:
+    Fd() = default;
     explicit Fd(int fd) : fd_(fd) {}
     ~Fd() {
         if (fd_ >= 0) ::close(fd_);
     }
     Fd(const Fd&) = delete;
     Fd& operator=(const Fd&) = delete;
+    Fd& operator=(Fd&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
     int get() const { return fd_; }
-    bool ok() const { return fd_ >= 0; }
-    // Gives the descriptor up: it is no longer closed here.
-    void release() { fd_ = -1; }
     // Closes now, for a caller that wants to know whether the close succeeded.
     int close() {
         const int result = ::close(fd_);
@@ -50,95 +64,46 @@ public:
     }
 
 private:
-    int fd_;
+    int fd_ = -1;
 };
 
-std::string last_part(const std::string& path) {
-    std::string trimmed = path;
-    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.pop_back();
-    const std::size_t slash = trimmed.rfind('/');
-    return slash == std::string::npos ? trimmed : trimmed.substr(slash + 1);
-}
-
-FileInfo describe(const std::string& name, const struct stat& st) {
-    FileInfo info;
-    info.name = name;
-    info.is_link = S_ISLNK(st.st_mode);
-    info.is_folder = S_ISDIR(st.st_mode);
-    info.is_special = !info.is_link && !info.is_folder && !S_ISREG(st.st_mode);
-    if (S_ISREG(st.st_mode)) info.size = static_cast<std::uint64_t>(st.st_size);
-    info.modified_s = static_cast<std::int64_t>(st.st_mtim.tv_sec);
-    info.modified_ns = static_cast<std::int32_t>(st.st_mtim.tv_nsec);
-    return info;
-}
-
-FileStatus write_all(int fd, const std::vector<std::uint8_t>& bytes) {
-    std::size_t done = 0;
-    while (done < bytes.size()) {
-        const ssize_t n = ::write(fd, bytes.data() + done, bytes.size() - done);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return from_errno(errno);
-        }
-        done += static_cast<std::size_t>(n);
-    }
-    return FileStatus::Ok;
-}
-
-FileStatus write_with(const std::string& path, int flags, const std::vector<std::uint8_t>& bytes) {
-    // Without waiting, as open_for_reading(): a FIFO or a device in the file's place is refused.
-    Fd fd(::open(path.c_str(), flags | O_WRONLY | O_CREAT | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, 0644));
-    if (!fd.ok()) return from_errno(errno);
-    struct stat st;
-    if (::fstat(fd.get(), &st) != 0) return from_errno(errno);
-    if (!S_ISREG(st.st_mode)) return FileStatus::Failed;
-    const int now = ::fcntl(fd.get(), F_GETFL);
-    if (now < 0 || ::fcntl(fd.get(), F_SETFL, now & ~O_NONBLOCK) != 0) return from_errno(errno);
-    const FileStatus status = write_all(fd.get(), bytes);
-    if (status != FileStatus::Ok) return status;
-    if (fd.close() != 0) return from_errno(errno);
-    return FileStatus::Ok;
-}
-
-// The path itself if something is there, else its nearest existing parent.
-std::string nearest_existing(const std::string& path) {
-    std::string p = path.empty() ? "." : path;
-    struct stat st;
-    while (::stat(p.c_str(), &st) != 0) {
-        const std::size_t slash = p.rfind('/');
-        if (slash == std::string::npos) return ".";
-        if (slash == 0) return "/";
-        p.resize(slash);
-    }
-    return p;
-}
-
-// Opens a path for reading only if it is a regular file (or, with `folder_too`, a folder), whatever a link
-// to it says, without waiting: a FIFO or a device is opened without blocking, seen for what it is by fstat
-// and refused, so that nothing a worker reads can hold it for ever. Gives the open file and its status.
-FileStatus open_for_reading(const std::string& path, bool folder_too, int* fd_out, struct stat* st) {
-    *fd_out = -1;
-    Fd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
-    if (!fd.ok()) return from_errno(errno);
+// Opens a path if a regular file is there (or, with `folder_too`, a folder), whatever a link to it says. Reads and
+// writes on it wait as usual from then on. Gives the open file and its status.
+FileStatus open_file(const std::string& path, int flags, bool folder_too, Fd* out, struct stat* st) {
+    Fd fd(::open(path.c_str(), flags | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, 0644));
+    if (fd.get() < 0) return from_errno(errno);
     if (::fstat(fd.get(), st) != 0) return from_errno(errno);
     if (!S_ISREG(st->st_mode) && !(folder_too && S_ISDIR(st->st_mode))) return FileStatus::Failed;
-    const int flags = ::fcntl(fd.get(), F_GETFL);
-    if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags & ~O_NONBLOCK) != 0) return from_errno(errno);
-    *fd_out = fd.get();
-    fd.release();
+    const int now = ::fcntl(fd.get(), F_GETFL);
+    if (now < 0 || ::fcntl(fd.get(), F_SETFL, now & ~O_NONBLOCK) != 0) return from_errno(errno);
+    *out = std::move(fd);
+    return FileStatus::Ok;
+}
+
+}  // namespace
+
+// ---- Reading -----------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Opens a file that is wanted whole, and says how large it is. One over the limit is refused before a byte is read.
+FileStatus open_whole(const std::string& path, std::size_t limit, Fd* out, std::size_t* size) {
+    struct stat st;
+    const FileStatus status = open_file(path, O_RDONLY, false, out, &st);
+    if (status != FileStatus::Ok) return status;
+    if (static_cast<std::uint64_t>(st.st_size) > limit) return FileStatus::TooLarge;
+    *size = static_cast<std::size_t>(st.st_size);
     return FileStatus::Ok;
 }
 
 }  // namespace
 
 FileStatus RealFiles::read(const std::string& path, std::size_t limit, std::vector<std::uint8_t>* out) {
-    struct stat st;
-    int opened = -1;
-    const FileStatus status = open_for_reading(path, false, &opened, &st);
+    Fd fd;
+    std::size_t size = 0;
+    const FileStatus status = open_whole(path, limit, &fd, &size);
     if (status != FileStatus::Ok) return status;
-    Fd fd(opened);
-    if (static_cast<std::uint64_t>(st.st_size) > limit) return FileStatus::TooLarge;
-    std::vector<std::uint8_t> data(static_cast<std::size_t>(st.st_size));
+    std::vector<std::uint8_t> data(size);
     std::size_t done = 0;
     while (done < data.size()) {
         const ssize_t n = ::read(fd.get(), data.data() + done, data.size() - done);
@@ -154,24 +119,13 @@ FileStatus RealFiles::read(const std::string& path, std::size_t limit, std::vect
     return FileStatus::Ok;
 }
 
-FileStatus RealFiles::write(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-    return write_with(path, O_TRUNC, bytes);
-}
-
-FileStatus RealFiles::append(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-    return write_with(path, O_APPEND, bytes);
-}
-
 FileStatus RealFiles::map(const std::string& path, std::size_t limit, MappedFile* out) {
     *out = MappedFile();
-    struct stat st;
-    int opened = -1;
-    const FileStatus status = open_for_reading(path, false, &opened, &st);
+    Fd fd;
+    std::size_t size = 0;
+    const FileStatus status = open_whole(path, limit, &fd, &size);
     if (status != FileStatus::Ok) return status;
-    Fd fd(opened);
-    if (static_cast<std::uint64_t>(st.st_size) > limit) return FileStatus::TooLarge;
-    const std::size_t size = static_cast<std::size_t>(st.st_size);
-    if (size == 0) {
+    if (size == 0) {   // mmap refuses to map nothing
         *out = MappedFile(nullptr, 0, std::make_shared<int>(0));
         return FileStatus::Ok;
     }
@@ -182,20 +136,58 @@ FileStatus RealFiles::map(const std::string& path, std::size_t limit, MappedFile
     return FileStatus::Ok;
 }
 
-FileStatus RealFiles::sync(const std::string& path) {
-    struct stat st;
-    int opened = -1;
-    const FileStatus status = open_for_reading(path, true, &opened, &st);
-    if (status != FileStatus::Ok) return status;
-    Fd fd(opened);
-    if (::fsync(fd.get()) != 0) return from_errno(errno);
+// ---- Writing, and making it last ---------------------------------------------------------------------------------
+
+namespace {
+
+FileStatus write_all(int fd, const std::vector<std::uint8_t>& bytes) {
+    std::size_t done = 0;
+    while (done < bytes.size()) {
+        const ssize_t n = ::write(fd, bytes.data() + done, bytes.size() - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return from_errno(errno);
+        }
+        done += static_cast<std::size_t>(n);
+    }
     return FileStatus::Ok;
 }
+
+FileStatus write_with(const std::string& path, int flags, const std::vector<std::uint8_t>& bytes) {
+    Fd fd;
+    struct stat st;
+    const FileStatus opened = open_file(path, flags | O_WRONLY | O_CREAT, false, &fd, &st);
+    if (opened != FileStatus::Ok) return opened;
+    const FileStatus status = write_all(fd.get(), bytes);
+    if (status != FileStatus::Ok) return status;
+    return fd.close() == 0 ? FileStatus::Ok : from_errno(errno);
+}
+
+}  // namespace
+
+FileStatus RealFiles::write(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    return write_with(path, O_TRUNC, bytes);
+}
+
+FileStatus RealFiles::append(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    return write_with(path, O_APPEND, bytes);
+}
+
+FileStatus RealFiles::sync(const std::string& path) {
+    Fd fd;
+    struct stat st;
+    const FileStatus status = open_file(path, O_RDONLY, true, &fd, &st);
+    if (status != FileStatus::Ok) return status;
+    return ::fsync(fd.get()) == 0 ? FileStatus::Ok : from_errno(errno);
+}
+
+// ---- Names and folders -------------------------------------------------------------------------------------------
 
 FileStatus RealFiles::rename(const std::string& from, const std::string& to) {
     return ::rename(from.c_str(), to.c_str()) == 0 ? FileStatus::Ok : from_errno(errno);
 }
 
+// A file or an empty folder; that nothing is there is as good as removed.
 FileStatus RealFiles::remove(const std::string& path) {
     if (::unlink(path.c_str()) == 0) return FileStatus::Ok;
     if (errno == ENOENT) return FileStatus::Ok;
@@ -221,6 +213,31 @@ FileStatus RealFiles::make_folders(const std::string& path) {
     if (::stat(path.c_str(), &st) != 0) return from_errno(errno);
     return S_ISDIR(st.st_mode) ? FileStatus::Ok : FileStatus::Failed;
 }
+
+// ---- What is in a folder, and what a path is ---------------------------------------------------------------------
+
+namespace {
+
+std::string last_part(const std::string& path) {
+    std::string trimmed = path;
+    while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.pop_back();
+    const std::size_t slash = trimmed.rfind('/');
+    return slash == std::string::npos ? trimmed : trimmed.substr(slash + 1);
+}
+
+FileInfo describe(const std::string& name, const struct stat& st) {
+    FileInfo info;
+    info.name = name;
+    info.is_link = S_ISLNK(st.st_mode);
+    info.is_folder = S_ISDIR(st.st_mode);
+    info.is_special = !info.is_link && !info.is_folder && !S_ISREG(st.st_mode);
+    if (S_ISREG(st.st_mode)) info.size = static_cast<std::uint64_t>(st.st_size);
+    info.modified_s = static_cast<std::int64_t>(st.st_mtim.tv_sec);
+    info.modified_ns = static_cast<std::int32_t>(st.st_mtim.tv_nsec);
+    return info;
+}
+
+}  // namespace
 
 FileStatus RealFiles::list(const std::string& folder, std::vector<FileInfo>* out) {
     DIR* dir = ::opendir(folder.c_str());
@@ -250,6 +267,25 @@ FileStatus RealFiles::info(const std::string& path, FileInfo* out) {
     *out = describe(last_part(path), st);
     return FileStatus::Ok;
 }
+
+// ---- Room, and the right to write --------------------------------------------------------------------------------
+
+namespace {
+
+// The path itself if something is there, else its nearest existing parent.
+std::string nearest_existing(const std::string& path) {
+    std::string p = path.empty() ? "." : path;
+    struct stat st;
+    while (::stat(p.c_str(), &st) != 0) {
+        const std::size_t slash = p.rfind('/');
+        if (slash == std::string::npos) return ".";
+        if (slash == 0) return "/";
+        p.resize(slash);
+    }
+    return p;
+}
+
+}  // namespace
 
 FileStatus RealFiles::free_bytes(const std::string& path, std::uint64_t* out) {
     struct statvfs vfs;
