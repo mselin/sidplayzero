@@ -139,6 +139,7 @@ brief the project started from, so the findings below are raised against that br
   is gone from `.grype.yaml`.
 - Status: open until sound has been heard on the device with it
 
+## Closed
 ### FIND-044 A faulty settings file whose copy cannot be made is written over all the same
 - Phase: 5, implementation (found while `settings_file` was rewritten as literate source, 30 December 2026)
 - Observed: `SettingsFile::load` copies a faulty `settings.ini` to `settings.ini.bad`. If that copy fails, as on a full
@@ -147,11 +148,12 @@ brief the project started from, so the findings below are raised against that br
   was every line the user had written. The notice `MSG_SETTINGS_RESET` is shown as always. A file over 64 KiB that
   cannot be renamed aside goes the same way, by the code. The code before the rewrite does the same.
 - Concerns: SPEC-133, by which the file is copied before anything is written
-- Resolution so far: none. Proposed: while there is no copy, each save first tries to make it, and does not write
-  `settings.ini` if it cannot; the setting is in force until the app ends, and the save has failed like any other.
-- Status: open. It waits for the owner
+- Resolution: while there is no copy, each save first tries to make it, and does not write `settings.ini` if it cannot.
+  The changed settings are in force until the app ends, and the save has failed like any other. A copy whose folder
+  could not be flushed counts as made, or a new one would be made at every save. SPEC-133 and its oracle say so, and
+  `tests/unit/keep_settings_test.cpp` has the tests.
+- Status: closed. The owner approved the change on 31 December 2026
 
-## Closed
 
 ### FIND-043 The complete download moved files even if its marker could not be written
 - Phase: 5, implementation (found while `complete_download` was rewritten as literate source, 30 December 2026)

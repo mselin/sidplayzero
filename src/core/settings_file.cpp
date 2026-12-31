@@ -6,7 +6,8 @@
 // settings that have moved on.
 //
 // The file belongs to the user. A fault in it costs the setting it is in and no other, and the file as it was found is
-// put aside before the app writes its own (SPEC-133).
+// put aside before the app writes its own (SPEC-133). If it cannot be put aside, as on a full card, the app does not
+// write its own either: what the user wrote is worth more than what the app would save. Each save tries again first.
 #include "spz/settings_file.h"
 
 #include <atomic>
@@ -61,12 +62,38 @@ SettingsRead read_settings(const Bytes& file) {
     return read_full(file, &lines, &as_found);
 }
 
+// The faulty file that load() found, until it has been put aside. load() tries on its own thread, before there is a save;
+// after that only the save worker has it.
+struct SettingsFile::Faulty {
+    bool to_put_aside = false;
+    bool too_large = false;   // its bytes were never read: it is renamed (FIND-027)
+    Bytes bytes;
+
+    // Ok when the file is put aside, or there is none to put aside. `name` gets where it went.
+    FileStatus put_aside(Files* files, const std::string& path, std::string* name) {
+        if (!to_put_aside) return FileStatus::Ok;
+        const std::string bad = free_bad_name(files, path);
+        // A copy whose folder could not be flushed is there to be read. Taken for none, it would be made again under
+        // the next name at every save.
+        const FileStatus status =
+            too_large ? files->rename(path, bad) : safe_write(files, bad, bytes, FolderFlush::Ignored);
+        FileInfo info;
+        const bool gone = status != FileStatus::Ok && too_large && files->info(path, &info) == FileStatus::NotFound;
+        if (status != FileStatus::Ok && !gone) return status;
+        if (!gone) *name = bad;   // else someone removed the file, and nothing is left to keep
+        to_put_aside = false;
+        bytes = Bytes();
+        return FileStatus::Ok;
+    }
+};
+
 struct SettingsFile::Saved {
     std::atomic<FileStatus> last{FileStatus::Ok};
 };
 
 SettingsFile::SettingsFile(Files* files, Executor* saves, std::string path)
-    : files_(files), saves_(saves), path_(std::move(path)), saved_(std::make_shared<Saved>()) {}
+    : files_(files), saves_(saves), path_(std::move(path)), faulty_(std::make_shared<Faulty>()),
+      saved_(std::make_shared<Saved>()) {}
 
 void SettingsFile::load() {
     kept_.clear();
@@ -89,13 +116,11 @@ void SettingsFile::load() {
     fault_ = read.fault;
     notice_ = read.fault;
     bad_copy_.clear();
-    if (!read.fault) return;
-
-    // Renamed when it was too large to read, so that its bytes are kept without being read (FIND-027).
-    const std::string bad = free_bad_name(files_, path_);
-    const FileStatus aside =
-        status == FileStatus::TooLarge ? files_->rename(path_, bad) : safe_write(files_, bad, data);
-    if (aside == FileStatus::Ok) bad_copy_ = bad;
+    faulty_ = std::make_shared<Faulty>();
+    faulty_->to_put_aside = read.fault;
+    faulty_->too_large = status == FileStatus::TooLarge;
+    faulty_->bytes = std::move(data);
+    faulty_->put_aside(files_, path_, &bad_copy_);   // if it fails, the first save tries again
 }
 
 bool SettingsFile::had_fault() const { return fault_; }
@@ -139,9 +164,12 @@ bool SettingsFile::set(const std::string& key, const std::string& text) {
     const std::string contents = file_text();
     Files* files = files_;
     const std::string path = path_;
+    std::shared_ptr<Faulty> faulty = faulty_;
     std::shared_ptr<Saved> saved = saved_;
-    saves_->post([files, path, contents, saved] {
-        saved->last = safe_write(files, path, Bytes(contents.begin(), contents.end()));
+    saves_->post([files, path, contents, faulty, saved] {
+        std::string name;
+        const FileStatus aside = faulty->put_aside(files, path, &name);
+        saved->last = aside == FileStatus::Ok ? safe_write(files, path, Bytes(contents.begin(), contents.end())) : aside;
     });
     return true;
 }

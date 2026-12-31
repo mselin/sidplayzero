@@ -1369,14 +1369,16 @@ valid UTF-8 or is larger than 64 KiB, which is not used at all; for such a `sett
 `settings.ini.bad`, or `settings.ini.bad.2` and so on if that exists, before anything is written, and the
 notice `MSG_SETTINGS_RESET` is shown once at start. A file larger than 64 KiB is not read at all: it is
 renamed to that name instead of copied, so its bytes are kept as they were and nothing larger than the
-limit is ever read (FIND-027). `state.ini` is treated the same way, without the copy and
-the notice.
+limit is ever read (FIND-027). While the copy or the renaming has not succeeded, `settings.ini` is not written:
+each save first tries again, and if that fails the save has failed, and the changed settings are in force until the
+app ends (FIND-044). `state.ini` is treated the same way, without the copy and the notice.
 - Covers: REQ-074
 - Priority: Must
 - Oracle: started with a `settings.ini` of random bytes, the simulator starts, shows the notice, and
   `settings.ini.bad` holds the original bytes; a file with only comments and an unknown key gives no notice
   and no copy; an empty file gives defaults and no notice; started twice with a faulty file that is not
-  saved in between, the second copy is `settings.ini.bad.2`.
+  saved in between, the second copy is `settings.ini.bad.2`; with no copy possible, a changed setting is in force
+  and the faulty file stays as it was, and once a copy is possible the next save makes it and then saves.
 - Level: host-unit, simulator
 
 **SPEC-134 Folders.** With `NAME` standing for `sidplayzero`:
