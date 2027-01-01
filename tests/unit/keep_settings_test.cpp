@@ -582,6 +582,79 @@ TEST_CASE("SPEC-133 the copy is made before anything is written, and the file th
     CHECK(names_in(kept.folder.path) == std::vector<std::string>{"settings.ini", "settings.ini.bad"});
 }
 
+// Loads a faulty file while no copy of it can be made, changes settings, and then lets the copy be made.
+static void check_kept_until_copied(const std::string& faulty) {
+    Kept kept;
+    const std::string bad = kept.path + ".bad";
+    kept.folder.write("settings.ini", faulty);
+    kept.files.make_read_only(bad);
+    spz::SettingsFile file(&kept.files, &kept.quick, kept.path);
+    file.load();
+    REQUIRE(file.had_fault());
+    CHECK(file.bad_copy() == "");
+    CHECK(file.take_notice() == "MSG_SETTINGS_RESET");
+
+    for (const char* length : {"1:00", "2:00"}) {
+        REQUIRE(file.set("default_length", length));
+        kept.quick.run_all();
+        CHECK(file.last_save() != spz::FileStatus::Ok);          // tried, and failed like any other save
+        CHECK(text_on_disk(kept.path) == faulty);                // the only copy of what the user wrote
+        CHECK(names_in(kept.folder.path) == std::vector<std::string>{"settings.ini"});
+    }
+    CHECK(file.settings().default_length_s == 120);              // in force all the same
+
+    kept.files.make_writable(bad);
+    REQUIRE(file.set("engine", "accurate"));
+    kept.quick.run_all();
+    CHECK(file.last_save() == spz::FileStatus::Ok);
+    CHECK(text_on_disk(bad) == faulty);
+    CHECK(has_line(text_on_disk(kept.path), "default_length = 2:00"));   // with the changes that were not saved
+
+    REQUIRE(file.set("default_length", "3:00"));                 // and there is one copy, not one for each save
+    kept.quick.run_all();
+    CHECK(text_on_disk(bad) == faulty);
+    CHECK(names_in(kept.folder.path) == std::vector<std::string>{"settings.ini", "settings.ini.bad"});
+}
+
+TEST_CASE("SPEC-133 while a faulty file cannot be copied it is not written over; the first save that can make the copy makes it (FIND-044)") {
+    SUBCASE("a line with a fault") { check_kept_until_copied("engine = light\nthis line is not a setting\n"); }
+    SUBCASE("not valid UTF-8") { check_kept_until_copied("collection = /mnt/\xff\nengine = light\n"); }
+    SUBCASE("larger than 64 KiB") { check_kept_until_copied(padded_to("engine = light\n", 64 * 1024 + 1)); }
+}
+
+TEST_CASE("SPEC-133 a faulty file that is gone by the time of a save has nothing left to copy, and the save is made") {
+    Kept kept;
+    kept.folder.write("settings.ini", padded_to("engine = light\n", 64 * 1024 + 1));
+    kept.files.make_read_only(kept.path + ".bad");
+    spz::SettingsFile file(&kept.files, &kept.quick, kept.path);
+    file.load();
+    REQUIRE(file.had_fault());
+    std::filesystem::remove(kept.path);
+    kept.files.make_writable(kept.path + ".bad");
+    REQUIRE(file.set("engine", "accurate"));
+    kept.quick.run_all();
+    CHECK(file.last_save() == spz::FileStatus::Ok);
+    CHECK(has_line(text_on_disk(kept.path), "engine = accurate"));
+}
+
+TEST_CASE("SPEC-133 a copy whose folder cannot be flushed is a copy: it is not made again at each save") {
+    Kept kept;
+    const std::string faulty = "engine = light\nthis line is not a setting\n";
+    kept.folder.write("settings.ini", faulty);
+    kept.files.before = [&kept](const spz::fake::Files::Operation& operation) {
+        if (operation.what == "sync" && operation.path == kept.folder.path) kept.files.fail_at(1);
+    };
+    spz::SettingsFile file(&kept.files, &kept.quick, kept.path);
+    file.load();
+    for (const char* engine : {"accurate", "light"}) {
+        REQUIRE(file.set("engine", engine));
+        kept.quick.run_all();
+    }
+    CHECK(text_on_disk(kept.path + ".bad") == faulty);
+    CHECK(has_line(text_on_disk(kept.path), "engine = light"));
+    CHECK(names_in(kept.folder.path) == std::vector<std::string>{"settings.ini", "settings.ini.bad"});
+}
+
 TEST_CASE("SPEC-133 a line that is neither empty, a comment nor key = value is a fault, and the rest of the file is used") {
     const spz::SettingsRead read = spz::read_settings(bytes("engine = light\n"
                                                             "\n"

@@ -63,7 +63,8 @@ public:
     // Reads the file, once, at start, on the calling thread (SPEC-200, step 2). A file that is not there is
     // no fault: every setting has its default, and nothing is made or written. When the file has a fault it
     // is copied, as it was found, to PATH.bad, or to PATH.bad.2, PATH.bad.3 and so on, the first of these
-    // names that no file has; the copy is there before this returns and so before anything is written.
+    // names that no file has, before anything is written. If the copy cannot be made here, each save first
+    // tries again, and does not write PATH while there is none (FIND-044).
     // A file larger than SPEC-204's 64 KiB is never read into memory: it is renamed to that name instead,
     // which keeps its bytes as they were found however large it is, and leaves no PATH behind.
     void load();
@@ -74,7 +75,7 @@ public:
     // A copy of the settings in force, taken under a lock: for any thread, at any time (SPEC-022).
     Settings copy() const;
 
-    // Whether the file read by load() had a fault, and where its copy is ("" if there was none).
+    // Whether the file read by load() had a fault, and where load() put its copy ("" if it made none).
     bool had_fault() const;
     const std::string& bad_copy() const;
     // The notice to show at start: "MSG_SETTINGS_RESET" the first time this is called after a load() that
@@ -86,11 +87,13 @@ public:
     // know. False, with nothing changed and nothing written, if set_setting() refuses the value.
     bool set(const std::string& key, const std::string& text);
 
-    // How the last save ended; FileStatus::Ok before the first one.
+    // How the last save ended; FileStatus::Ok before the first one. A save that wrote nothing because a
+    // faulty file could not be copied first has failed, with the status of the copy.
     FileStatus last_save() const;
 
 private:
-    struct Saved;   // how the last save ended, shared with the save on the save worker
+    struct Faulty;   // a faulty file that is not copied yet, shared with the saves on the save worker
+    struct Saved;    // how the last save ended, shared with them too
     std::string file_text() const;
 
     Files* files_;
@@ -107,6 +110,7 @@ private:
     // Known keys whose lines are written as they were found: a value of a part this build leaves out
     // (SPEC-115), which keeps its default here and is kept for a build that has the part.
     std::set<std::string> as_found_;
+    std::shared_ptr<Faulty> faulty_;
     std::shared_ptr<Saved> saved_;
 };
 
