@@ -1,43 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// "Export" (SPEC-179).
+// "Export" (SPEC-179): a playlist for other players.
+//
+// Not a copy of the playlist's file. Another player would not read the "#SIDTUNE:" line, so the subtune goes where
+// several of them look for it, as "?N" after the path, and the importer here reads it there too (SPEC-175). The lines
+// kept from elsewhere and the MD5s are left out.
 #include "spz/playlist_export.h"
 
+#include "playlist_lines.h"
 #include "spz/playlist.h"
 #include "spz/safe_file.h"
 
 namespace spz {
 
-namespace {
-
-std::string clean(const std::string& s) {
-    std::string out = s;
-    for (char& c : out) {
-        const unsigned char byte = static_cast<unsigned char>(c);
-        if (byte < 0x20 || byte == 0x7F) c = ' ';
-    }
-    return out;
-}
-
-void put(Bytes* out, const std::string& line) {
-    out->insert(out->end(), line.begin(), line.end());
-    out->push_back('\n');
-}
-
-}  // namespace
-
 Bytes exported_playlist(const Playlist& playlist) {
     Bytes out;
-    put(&out, "#EXTM3U");
-    put(&out, "#PLAYLIST:" + clean(playlist.name));
+    lists_text::put_head(playlist.name, &out);
     for (const PlaylistEntry& entry : playlist.entries) {
-        if (!entry.title.empty()) {
-            std::string text = clean(entry.title);
-            if (!entry.author.empty()) text = clean(entry.author) + " - " + text;
-            put(&out, "#EXTINF:" + std::to_string(entry.length_s < 0 ? -1 : entry.length_s) + "," + text);
-        }
-        std::string line = entry.entry.path;
-        if (entry.entry.subtune > 0) line += "?" + std::to_string(entry.entry.subtune);
-        put(&out, line);
+        if (!entry.title.empty()) lists_text::put_extinf(entry, &out);
+        const int subtune = entry.entry.subtune;
+        lists_text::put_line(entry.entry.path + (subtune > 0 ? "?" + std::to_string(subtune) : ""), &out);
     }
     return out;
 }

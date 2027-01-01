@@ -4,7 +4,6 @@
 // src/core/{keep_lines,settings_values,settings_file,state_file}.cpp.
 #pragma once
 
-#include <cstddef>
 #include <set>
 #include <string>
 #include <utility>
@@ -38,9 +37,6 @@ Lines read_lines(const Bytes& file, FileKind kind, const std::set<std::string>& 
 // Whether a value can be written on a line of the file and read back as it is: valid UTF-8, no control
 // character, and no space at either end (those are not part of a value).
 bool fits_a_line(const std::string& value);
-
-// A number of at most `digits` decimal digits, nine at most, and nothing else; -1 if it is not one.
-int small_number(const std::string& text, std::size_t digits);
 
 // `on` or `off`. False, with `out` as it was, for any other word.
 bool on_off(const std::string& text, bool* out);

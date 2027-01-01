@@ -78,6 +78,7 @@ private:
     void go(const std::vector<Entry>& entries);   // once the gate is passed
     void ask_next();
     void file_done(const std::string& failure);
+    bool ended();
     void finish(const std::string& message);
 
     Clock* clock_;

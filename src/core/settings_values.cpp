@@ -11,6 +11,7 @@
 
 #include "keep_lines.h"
 #include "spz/settings_file.h"
+#include "spz/text.h"
 
 #ifndef SPZ_PART_MODES
 #define SPZ_PART_MODES 1
@@ -93,9 +94,9 @@ int length_seconds(const std::string& text) {
     if (text == "0") return 0;
     const std::size_t colon = text.find(':');
     if (colon == std::string::npos) return -1;
-    const int minutes = keep::small_number(text.substr(0, colon), 2);
+    const int minutes = text::small_number(text.substr(0, colon), 2);
     const std::string second_text = text.substr(colon + 1);
-    const int seconds = second_text.size() == 2 ? keep::small_number(second_text, 2) : -1;
+    const int seconds = second_text.size() == 2 ? text::small_number(second_text, 2) : -1;
     if (minutes < 0 || seconds < 0 || seconds > 59) return -1;
     const int total = minutes * 60 + seconds;
     return total >= 5 && total <= 59 * 60 + 59 ? total : -1;
@@ -121,7 +122,7 @@ bool set_number(bool allowed, int number, int* out) {
 bool set_rom(const std::string& text, std::string* out) { return set_text(keep::fits_a_line(text), text, out); }
 
 bool set_screen_off(const std::string& text, int* out) {
-    const int seconds = keep::small_number(text, 4);
+    const int seconds = text::small_number(text, 4);
     return set_number(seconds == 0 || (seconds >= 10 && seconds <= 3600), seconds, out);
 }
 
