@@ -130,6 +130,7 @@ Rules for working here:
 - FIND-044's change, with WERROR: unit 1934, simulator 500, integration 328 passed, 0 not in order.
 - Step 6's second half, with WERROR: unit 1934, simulator 500, integration 328 passed, 0 not in order. It does as `main`
   does over 4.9 million logged events (random lists in every format, failing saves, fetches); sanitizers clean.
+- FIND-045's change, with WERROR: unit 1936, simulator 500, integration 328 passed, 0 not in order.
 - Not yet measured on the device: the memory peak (about 43 MB estimated) and the detail line.
 
 ## Dead ends
