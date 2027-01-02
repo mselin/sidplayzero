@@ -2100,14 +2100,18 @@ with `MSG_FILE_TOO_LARGE` (the song length database with `MSG_LENGTHS_UNREADABLE
 | The listing that `7z` prints of an archive | 64 MiB |
 
 A line longer than 4,096 bytes is cut there. A zero byte ends its line. A playlist holds at most 20,000
-entries; the rest of the file is not read, and the notice `MSG_LIST_CUT` says so. Handling any such file
+entries; the rest of the file is not read, and the notice `MSG_LIST_CUT` says so: after an import, and for a file
+in the playlists folder at each change the user tries to make to the list. Such a list can be shown, played,
+exported as far as it was read, and deleted; any other change is refused, so that its file keeps the rest (FIND-045).
+Handling any such file
 takes at most 2 s‡ before the app answers keys again, because it is read on a worker.
 A line longer than its limit is cut there and the rest of it dropped; a zero byte ends its line in the same
 way (FIND-024).
 - Covers: REQ-122
 - Priority: Must
 - Oracle: fixture files one byte past each limit, with a million-character line and with zero bytes inside,
-  load or are refused as described, each within 2 s‡ on the host, under AddressSanitizer.
+  load or are refused as described, each within 2 s‡ on the host, under AddressSanitizer. A playlist file of 20,001
+  entries is the same file after a try to move, remove, add and rename.
 - Level: host-unit
 
 **SPEC-205 Fuzzing.** Each reader of a file that comes from outside has a fuzz target: the tune check

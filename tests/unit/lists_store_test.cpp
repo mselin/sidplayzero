@@ -334,6 +334,45 @@ TEST_CASE("SPEC-172 SPEC-132 a save that fails at any of its operations leaves t
 
 // --- Favourites (SPEC-171) ---------------------------------------------------------------------------
 
+TEST_CASE("SPEC-204 SPEC-172 a playlist whose file has more than 20,000 entries is shown and played, and every change to it is refused with MSG_LIST_CUT: its file stays as it was (FIND-045) [parts: playlists]") {
+    ListsWorld world;
+    const auto file_of = [](const std::string& name, int entries) {
+        std::string file = "#EXTM3U\n#PLAYLIST:" + name + "\n";
+        for (int i = 1; i <= entries; ++i) file += "/T/Tune_" + std::to_string(i) + ".sid\n";
+        return file;
+    };
+    const std::string long_file = file_of("Long", 20001);
+    const std::string favourites_file = file_of("Favourites", 20001);
+    const std::string long_path = world.put_playlist("Long.m3u8", long_file);
+    const std::string favourites_path = world.put_playlist("Favourites.m3u8", favourites_file);
+    const std::string full_path = world.put_playlist("Full.m3u8", file_of("Full", 20000));
+    world.playlists->load();
+    CHECK(world.playlists->queue("Long").size() == 20000);
+    CHECK(world.playlists->rows("Long").size() == 20000);
+
+    const spz::Entry first{"/T/Tune_1.sid", 0, ""};
+    const spz::Entry other{kCommando, 0, ""};
+    spz::Favourites favourites(world.playlists.get());
+    for (const spz::ListsResult& result :
+         {world.playlists->move_entry("Long", 0, 1), world.playlists->remove_entry("Long", 0),
+          world.playlists->add("Long", other), world.playlists->rename("Long", "Longer"), favourites.toggle(first),
+          favourites.toggle(other)}) {
+        CHECK_FALSE(result.ok);
+        CHECK(result.message == "MSG_LIST_CUT");
+    }
+    CHECK(file_text(long_path) == long_file);
+    CHECK(file_text(favourites_path) == favourites_file);
+    REQUIRE(world.playlists->find("Long") != nullptr);
+    CHECK(world.playlists->find("Long")->entries.front().entry == first);   // and in memory nothing changed either
+    CHECK(favourites.has_tune(first.path));
+
+    // A list of exactly 20,000 was read whole and can be changed; and a list that is cut can be deleted.
+    CHECK(world.playlists->remove_entry("Full", 0).ok);
+    CHECK(file_text(full_path) != file_of("Full", 20000));
+    CHECK(world.playlists->remove("Long").ok);
+    CHECK_FALSE(exists(long_path));
+}
+
 TEST_CASE("SPEC-171 marking a tune twice adds then removes one entry, with MSG_FAV_ADDED and MSG_FAV_REMOVED [parts: playlists]") {
     ListsWorld world;
     world.playlists->load();

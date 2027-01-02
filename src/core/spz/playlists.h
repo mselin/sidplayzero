@@ -51,6 +51,9 @@ public:
     // each entry's tune (SPEC-173) and says what the file is to hold of it (SPEC-170).
     Playlists(Files* files, const std::string& folder, const EntryResolver* resolver);
 
+    // A playlist whose file has more than kPlaylistEntryLimit entries holds the first of them, and every
+    // change to it but remove() gives MSG_LIST_CUT and changes nothing (FIND-045).
+
     // Reads every ".m3u8" file of the folder. "Favourites" is there afterwards whether a file gave it or
     // not (SPEC-171). Call it once, before anything else.
     void load();
@@ -93,6 +96,7 @@ private:
     struct Stored {
         Playlist list;
         std::string file;   // the name of its file, in the folder
+        bool cut = false;   // the file holds more entries than were read, and is not to be written over
     };
 
     void load_file(const std::string& file);
