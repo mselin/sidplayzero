@@ -139,6 +139,7 @@ brief the project started from, so the findings below are raised against that br
   is gone from `.grype.yaml`.
 - Status: open until sound has been heard on the device with it
 
+## Closed
 ### FIND-045 A playlist of more than 20,000 entries loses the rest at its next change, and nothing says so
 - Phase: 5, implementation (found while `playlists` was rewritten as literate source, 1 January 2027)
 - Observed: `read_playlist` stops at 20,000 entries and gives `MSG_LIST_CUT`, but `Playlists::load` does not look at it,
@@ -147,11 +148,11 @@ brief the project started from, so the findings below are raised against that br
   after one of them was moved. The app itself makes no list that long, so the file has to come from elsewhere. The code
   before the rewrite does the same.
 - Concerns: SPEC-204, by which the notice `MSG_LIST_CUT` says that the rest is not read; SPEC-170
-- Resolution so far: none. Proposed: such a list can be seen and played, and a change to it is refused with
-  `MSG_LIST_CUT`, so that its file stays as it was.
-- Status: open. It waits for the owner
+- Resolution: such a list can be shown, played, exported as far as it was read, and deleted. Any other change is refused
+  with `MSG_LIST_CUT`, so that its file stays as it was. SPEC-204 and its oracle say so, and
+  `tests/unit/lists_store_test.cpp` has the test.
+- Status: closed. The owner approved the change on 2 January 2027
 
-## Closed
 ### FIND-044 A faulty settings file whose copy cannot be made is written over all the same
 - Phase: 5, implementation (found while `settings_file` was rewritten as literate source, 30 December 2026)
 - Observed: `SettingsFile::load` copies a faulty `settings.ini` to `settings.ini.bad`. If that copy fails, as on a full

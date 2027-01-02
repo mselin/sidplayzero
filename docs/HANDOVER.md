@@ -32,7 +32,7 @@ levels give the same counts as `main`, with no test changed. Steps 3 to 9 wait u
    PR #33 (`d0e93d4`); with them came `hvsc_files.cpp`, `setup_steps`, `archive_check`, `install_marker`,
    `collection_move` and `changed_paths`.
 6. What is kept: done. `safe_file`, `real_files`, settings, state and `keep_start` with PR #35; playlists, importers and
-   favourites on the branch `literate-lists`, where the importers became `import_readers`, `import_match` and
+   favourites with PR #37, where the importers became `import_readers`, `import_match` and
    `json_names`, and the lines of a list `playlist_lines`.
 7. Keys, texts and the small helpers: the rest of `src/core` and `src/platform`.
 8. The screens: `src/ui`.
@@ -65,7 +65,7 @@ Where each phase stands:
   order: 1 check passed, 1 failed as intended, 0 not in order.
 
 Findings and test state:
-- Findings: up to FIND-045. FIND-045 (a playlist over 20,000 entries is cut at its next change), FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
+- Findings: up to FIND-045. FIND-033 (memory: what the budget counts, further cuts) and FIND-037 (detail
   line: present tunes, key script, the rest) are open for the owner. Open: FIND-007 (USBSID-Pico: GPL-2-only
   driver files, part `usbsid` kept out), FIND-035 (two budgets not measured) and FIND-036 (step 5's answer
   against the app's record); `docs/findings.md`, "Open".
@@ -148,10 +148,11 @@ Things tried earlier in this project, so that nobody tries them again:
 
 ## Next
 
-Step 7 of the plan: keys, texts and the small helpers. FIND-045 waits for the owner's word on its mending.
+Step 7 of the plan: keys, texts and the small helpers.
 
 FIND-043 is mended: the complete download moves nothing until its marker names step 7. FIND-044
-is mended: a faulty `settings.ini` is not written over before it is copied.
+is mended: a faulty `settings.ini` is not written over before it is copied. FIND-045 is mended: a playlist whose
+file has more than 20,000 entries is not changed.
 
 Two races that failed a test now and then are mended. At exit a worker could still start a job that waited: FIND-042,
 `Worker::only_kept_jobs`; with a 30 ms pause in the gap, `keep_exit_drops_work.script` failed 12 of 12 before and

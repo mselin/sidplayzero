@@ -5,6 +5,9 @@
 // differ: a change is made in memory, its file is saved, and if that fails the change is taken back and the user told.
 // So each change below is one step with its way back, and nothing else has to remember what is saved.
 //
+// A playlist whose file has more entries than are read is the exception: saving it would cost the user the rest. It can
+// be shown, played and deleted, and no change to it is made (FIND-045).
+//
 // A playlist is known by its name, which is in the file. The file's own name follows from it, but not the other way
 // round, since "Rock/Pop" and "Rock:Pop" would both be "Rock_Pop.m3u8".
 #include "spz/playlists.h"
@@ -34,6 +37,9 @@ static ListsResult not_saved(FileStatus status) {
 }
 
 static ListsResult done() { return {true, "", {}}; }
+
+// A change to a playlist whose file holds more than was read.
+static ListsResult refused_cut() { return failed("MSG_LIST_CUT"); }
 
 // Of the playlist of this name.
 static ListsResult about(const std::string& name, ListsResult result) {
@@ -77,7 +83,8 @@ void Playlists::load_file(const std::string& file) {
     const bool favourites = same_ignoring_case(name, kFavouritesName);
     if (favourites) name = kFavouritesName;
     if (favourites ? stored(name) != nullptr : is_taken(name, nullptr)) return;
-    if (is_playlist_name(name)) stored_.push_back({std::move(read.playlist), file});
+    const bool cut = read.message == "MSG_LIST_CUT";
+    if (is_playlist_name(name)) stored_.push_back({std::move(read.playlist), file, cut});
 }
 
 // ---- Names, and the files' names ---------------------------------------------------------------------------------
@@ -151,7 +158,7 @@ ListsResult Playlists::create(const std::string& name, const std::vector<Playlis
     if (is_taken(name, nullptr)) return failed("MSG_NAME_TAKEN");
     const std::string file = free_file_name(name, nullptr);
     if (file.empty()) return failed();
-    stored_.push_back({{name, entries, {}}, file});
+    stored_.push_back({{name, entries, {}}, file, false});
     const ListsResult saved = save_or(&stored_.back(), [this] { stored_.pop_back(); });
     return saved.ok ? about(name, saved) : saved;
 }
@@ -161,6 +168,7 @@ ListsResult Playlists::rename(const std::string& name, const std::string& new_na
     if (renamed == nullptr || name == kFavouritesName) return failed();
     if (!is_playlist_name(new_name)) return failed();
     if (is_taken(new_name, renamed)) return failed("MSG_NAME_TAKEN");
+    if (renamed->cut) return refused_cut();
     const std::string new_file = free_file_name(new_name, renamed);
     if (new_file.empty()) return failed();
 
@@ -207,7 +215,7 @@ ListsResult Playlists::add(const std::string& name, const Entry& entry) {
     for (const PlaylistEntry& there : entries) {
         if (there.entry == entry) return about(name, failed("MSG_ALREADY_THERE"));
     }
-    if (entries.size() >= kPlaylistEntryLimit) return failed("MSG_LIST_CUT");
+    if (entries.size() >= kPlaylistEntryLimit) return refused_cut();   // full, whether its file holds more or not
 
     PlaylistEntry added;
     added.entry = entry;
@@ -229,6 +237,7 @@ ListsResult Playlists::add(const std::string& name, const Entry& entry) {
 ListsResult Playlists::remove_entry(const std::string& name, std::size_t at) {
     Stored* const changed = stored(name);
     if (changed == nullptr || at >= changed->list.entries.size()) return failed();
+    if (changed->cut) return refused_cut();
     std::vector<PlaylistEntry>& entries = changed->list.entries;
     const auto offset = static_cast<std::ptrdiff_t>(at);
     const PlaylistEntry taken = entries[at];
@@ -241,6 +250,7 @@ ListsResult Playlists::move_entry(const std::string& name, std::size_t at, int b
     if (changed == nullptr || (by != -1 && by != 1) || at >= changed->list.entries.size()) return failed();
     std::vector<PlaylistEntry>& entries = changed->list.entries;
     if (by < 0 ? at == 0 : at + 1 == entries.size()) return done();   // at the end of the list: it stays
+    if (changed->cut) return refused_cut();
     const std::size_t other = by < 0 ? at - 1 : at + 1;
     std::swap(entries[at], entries[other]);
     return save_or(changed, [&] { std::swap(entries[at], entries[other]); });
