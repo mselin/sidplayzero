@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -89,19 +90,34 @@ public:
     std::vector<Entry> queue(const std::string& name) const;
 
 private:
-    int index_of(const std::string& name) const;
-    // Whether a name is another playlist's, without regard to case, or is "Favourites".
-    bool is_taken(const std::string& name, int except) const;
-    // The file name SPEC-170 gives a name, with " 2", " 3" and so on added while it is taken.
-    std::string free_file_name(const std::string& name, int except);
-    // Writes the playlist at `index` to its file through SPEC-132's safe write, its paths corrected.
-    FileStatus save(std::size_t index);
+    struct Stored {
+        Playlist list;
+        std::string file;   // the name of its file, in the folder
+    };
+
+    void load_file(const std::string& file);
+    // The playlist of that name, or null. The pointer holds until a playlist is made or deleted.
+    const Stored* stored(const std::string& name) const;
+    Stored* stored(const std::string& name);
+    // Whether a name is another playlist's than `except`, without regard to case, or is "Favourites".
+    bool is_taken(const std::string& name, const Stored* except) const;
+    // The file name SPEC-170 gives a name, with " 2", " 3" and so on added while another playlist than
+    // `except`, or anything in the folder, has it. "" when no name can be had: nothing is to be saved then.
+    std::string free_file_name(const std::string& name, const Stored* except) const;
+    std::string path_of(const std::string& file) const;
+    bool are_one_file(const std::string& a, const std::string& b) const;
+
+    // Writes a playlist to its file through SPEC-132's safe write, its paths corrected.
+    FileStatus save(Stored* changed);
+    // save(), and `take_back` if it fails.
+    ListsResult save_or(Stored* changed, const std::function<void()>& take_back);
+    // Where an entry's tune is found now (SPEC-173); its own path if nowhere.
+    std::string path_now(const Entry& entry) const;
 
     Files* files_;
     std::string folder_;
     const EntryResolver* resolver_;
-    std::vector<Playlist> playlists_;
-    std::vector<std::string> file_names_;    // the file of each playlist, in the folder
+    std::vector<Stored> stored_;
 };
 
 }  // namespace spz

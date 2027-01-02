@@ -18,6 +18,7 @@
 #include "spz/limits.h"
 #include "spz/paths.h"
 #include "spz/safe_file.h"
+#include "spz/text.h"
 
 namespace spz {
 
@@ -42,7 +43,7 @@ struct Row {
 
 // A number from `lowest` to `highest`.
 bool set_number(const std::string& text, std::size_t digits, int lowest, int highest, int* out) {
-    const int number = keep::small_number(text, digits);
+    const int number = text::small_number(text, digits);
     if (number < lowest || number > highest) return false;
     *out = number;
     return true;

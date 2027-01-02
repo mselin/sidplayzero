@@ -42,6 +42,16 @@ bool is_tune_name(const std::string& name) {
            ascii_lower(name[at + 3]) == 'd';
 }
 
+int small_number(const std::string& text, std::size_t digits) {
+    if (text.empty() || text.size() > digits) return -1;
+    int value = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') return -1;
+        value = value * 10 + (c - '0');
+    }
+    return value;
+}
+
 int hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;

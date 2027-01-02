@@ -60,16 +60,6 @@ bool fits_a_line(const std::string& value) {
     return text::is_valid_utf8(value);
 }
 
-int small_number(const std::string& text, std::size_t digits) {
-    if (text.empty() || text.size() > digits) return -1;
-    int value = 0;
-    for (const char c : text) {
-        if (c < '0' || c > '9') return -1;
-        value = value * 10 + (c - '0');
-    }
-    return value;
-}
-
 bool on_off(const std::string& text, bool* out) {
     if (text == "on") {
         *out = true;

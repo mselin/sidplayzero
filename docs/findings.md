@@ -139,6 +139,18 @@ brief the project started from, so the findings below are raised against that br
   is gone from `.grype.yaml`.
 - Status: open until sound has been heard on the device with it
 
+### FIND-045 A playlist of more than 20,000 entries loses the rest at its next change, and nothing says so
+- Phase: 5, implementation (found while `playlists` was rewritten as literate source, 1 January 2027)
+- Observed: `read_playlist` stops at 20,000 entries and gives `MSG_LIST_CUT`, but `Playlists::load` does not look at it,
+  so the notice is never shown for a playlist of the folder; only an import shows it. The list is then kept as any
+  other, and the next change writes the file again from it. Tried with the fakes: a file of 20,005 entries had 20,000
+  after one of them was moved. The app itself makes no list that long, so the file has to come from elsewhere. The code
+  before the rewrite does the same.
+- Concerns: SPEC-204, by which the notice `MSG_LIST_CUT` says that the rest is not read; SPEC-170
+- Resolution so far: none. Proposed: such a list can be seen and played, and a change to it is refused with
+  `MSG_LIST_CUT`, so that its file stays as it was.
+- Status: open. It waits for the owner
+
 ## Closed
 ### FIND-044 A faulty settings file whose copy cannot be made is written over all the same
 - Phase: 5, implementation (found while `settings_file` was rewritten as literate source, 30 December 2026)

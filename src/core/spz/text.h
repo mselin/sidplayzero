@@ -31,6 +31,9 @@ bool same_ignoring_case(const std::string& a, const std::string& b);
 // (SPEC-041).
 bool is_tune_name(const std::string& name);
 
+// A number of at most `digits` decimal digits, nine at most, and nothing else; -1 if it is not one.
+int small_number(const std::string& text, std::size_t digits);
+
 // The value of a hexadecimal digit, in either case; -1 for any other byte.
 int hex_value(char c);
 

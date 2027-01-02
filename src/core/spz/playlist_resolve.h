@@ -61,6 +61,10 @@ public:
     EntryFacts facts(const Entry& entry) const;
 
 private:
+    bool resolve_by_md5(const std::string& md5, EntryFacts* facts) const;
+    int read_header(EntryFacts* facts) const;
+    bool is_listed() const;
+
     Files* files_;
     std::string root_;
     const Listing* listing_;
